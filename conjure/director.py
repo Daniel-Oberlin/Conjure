@@ -32,6 +32,7 @@ from typing import Awaitable, Callable, Optional
 
 from .agents import (AgentDef, ServerSpec, load_agent, load_server_registry, resolve_llm_sections,
                      scoped_roster)
+from . import clock
 from .config import DEFAULT_USER, Settings, scope_for
 from .llm import LLM, ToolSpec, Turn, build_roster
 
@@ -262,6 +263,21 @@ class Director:
         cap = getattr(self._settings, "history_cap", 0) or 0
         return list(self.transcript[-cap:]) if cap > 0 else list(self.transcript)
 
+    def last_spoke(self):
+        """When the conversation last moved: the newest stamped transcript entry, else `self.resumed_at`
+        (the agent server sets it from the transcript file's mtime for sessions older than timestamps),
+        else None — a brand-new session has no gap to speak of."""
+        for t in reversed(self.transcript):
+            at = clock.parse(getattr(t, "ts", ""))
+            if at is not None:
+                return at
+        return getattr(self, "resumed_at", None)
+
+    def _time(self) -> str:
+        """`{time}` (docs/specs/agents.md §5.3): "It is late evening, a Thursday." and, past an hour's
+        silence, "About a week since you last spoke." Coarse on purpose — never a clock reading."""
+        return clock.time_line(self.last_spoke())
+
     def bind_state(self, store) -> None:
         """Point the `state_*` tools + `{…}` state injections at a session's `StateStore` (set by the agent
         server whenever the live session changes). Until bound, state tools report no session."""
@@ -327,6 +343,7 @@ class Director:
         rows = [
             ("user", lambda: self._speaker),      # WHO is speaking this turn (human identity; per-turn)
             ("context", self._fetch_context),     # live MCP context resources (async; docs/specs/agents.md §5.3)
+            ("time", self._time),                 # time of day in words + the gap since the last exchange
         ]
         # Client-registered prompting, one placeholder per slot. Always registered — an unreferenced
         # placeholder costs nothing, and a referenced one must be FILLED (to "") when no client has
@@ -554,7 +571,7 @@ class Director:
             final = await llm.run_turn(system=await self._system(), history=self._recent_history(),
                                        user_text=instruction, tools=[], execute_tool=_noop_exec,
                                        emit=_noop_emit)
-            self.transcript.append(Turn("assistant", final))
+            self.transcript.append(Turn("assistant", final, ts=clock.stamp()))
             return final
         finally:
             self._busy = False
@@ -612,6 +629,7 @@ class Director:
                         f"It already succeeded — stop calling it and reply to the user.")
             return await self._execute_tool(n, a, on_tool, who)
 
+        said = clock.stamp()                              # when he spoke — before the model's latency
         system = await self._system()
         # Label the CURRENT utterance with its speaker, exactly as `_messages` labels history — so the
         # model never sees an unlabeled human message. Without this, an agent told "user messages are
@@ -638,7 +656,7 @@ class Director:
             execute_tool=execute,
             emit=emit,
         )
-        self.transcript.append(Turn("user", text, by=speaker))   # attribute the turn to who spoke
-        self.transcript.append(Turn("assistant", final))         # no LLM attribution (switch stays invisible)
+        self.transcript.append(Turn("user", text, by=speaker, ts=said))   # attribute the turn to who spoke
+        self.transcript.append(Turn("assistant", final, ts=clock.stamp()))  # no LLM attribution (switch invisible)
         await self._log(who, final.strip())
         return final

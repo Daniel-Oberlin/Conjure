@@ -33,6 +33,7 @@ class Turn:
     text: str
     by: str = ""  # for a *user* turn, WHO spoke (the human's id); "" for assistant turns. This is the
                   # only attribution the transcript carries — never the LLM (a switch stays invisible).
+    ts: str = ""  # when it was said — ISO 8601 UTC (`clock.stamp`); "" on entries older than timestamps
 
 
 @dataclass

@@ -211,18 +211,6 @@ agent-tunable, with the option to **pin** key turns (the greeting, pivotal decis
 summarized away. `session.json.summary` is the storage hook. A **per-model token budget** for the
 trim is separately shelved below (harvested from the old flat backlog).
 
-**Timestamps.** Transcript entries carry `{role, by, text}` and **no `ts`** — the persisted entry is
-built by `agent_server._entry`, and the plan's `ts` was deferred. Storing it is nearly free and useful
-regardless (resume, summarization, an `on_resume` recap). Whether the *model* sees them is a separate,
-opt-in question: raw per-turn timestamps are token-wasteful and read unnaturally, so an agent that opts
-in should get **coarse/relative** markers ("later that day", an explicit gap only when it's large)
-rather than precise clocks. Lean default; a time-aware agent (a game with day/night, a journaling
-companion) turns it on.
-
-**`on_resume`.** An optional step emitting *"Previously, you were in the throne room…"* as a visible or
-spoken turn when a saved session is re-opened — a nicety separate from how much transcript goes back
-into the context. Blocks nothing.
-
 **Backlog on join.** A connecting client is replayed the **whole** transcript. At some length that wants
 a last-N bound, which affects what a late joiner sees.
 
