@@ -33,6 +33,7 @@ from typing import Optional
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 
+from . import clock
 from .config import DEFAULT_USER, USERS_DIR, VOID, Settings
 from .director import Busy
 from .llm import Turn
@@ -322,12 +323,17 @@ def _actor_for(app: FastAPI, speaker: str) -> Optional[str]:
 
 def _entry(turn: "Turn") -> dict:
     """A transcript `Turn` → its persisted JSON entry (and back via `_turn`). `role` is user/assistant;
-    `by` is the human speaker (user turns only)."""
-    return {"role": turn.speaker, "by": turn.by, "text": turn.text}
+    `by` is the human speaker (user turns only); `ts` when it was said (stamped now if the turn has none,
+    and written back so the live Director sees the same instant)."""
+    if not getattr(turn, "ts", ""):
+        turn.ts = clock.stamp()
+    return {"role": turn.speaker, "by": turn.by, "text": turn.text, "ts": turn.ts}
 
 
 def _turn(entry: dict) -> "Turn":
-    return Turn(entry.get("role", "user"), entry.get("text", ""), by=entry.get("by", ""))
+    """Back-compatible: entries written before timestamps have no `ts` and load with ts=""."""
+    return Turn(entry.get("role", "user"), entry.get("text", ""), by=entry.get("by", ""),
+                ts=entry.get("ts", "") or "")
 
 
 def _sync_transcript(app: FastAPI) -> None:
@@ -343,6 +349,7 @@ def _sync_transcript(app: FastAPI) -> None:
         return
     scope, sid = cur
     d.transcript = [_turn(e) for e in app.state.sessions.read_transcript(scope, sid, visitor)]
+    d.resumed_at = _transcript_mtime(app, scope, sid, visitor)   # the gap for pre-timestamp transcripts
     bind = getattr(d, "bind_state", None)                    # point state_* tools + {…} injections at this
     if bind:                                                 # session's state store (step 5, decision A)
         bind(_state_view(app, scope, sid, visitor, d.agent))
@@ -354,6 +361,18 @@ def _sync_transcript(app: FastAPI) -> None:
         except (OSError, ValueError):
             pass
     app.state.loaded_session = key
+
+
+def _transcript_mtime(app: FastAPI, scope: str, sid: str, visitor: Optional[str]):
+    """When the transcript file was last appended to, as an aware instant — the fallback for `last_spoke`
+    on transcripts written before entries carried `ts`. None when there is no file."""
+    import datetime
+
+    try:
+        p = app.state.sessions.transcript_path(scope, sid, visitor)
+        return datetime.datetime.fromtimestamp(p.stat().st_mtime, clock.UTC) if p.exists() else None
+    except (OSError, ValueError):
+        return None
 
 
 def _state_view(app: FastAPI, scope: str, sid: str, visitor: Optional[str], agent) -> "ScopedStateStore":
@@ -498,10 +517,65 @@ async def _maybe_greet(app: FastAPI) -> None:
     if text:
         if not (d.transcript and d.transcript[-1].text == text):   # `greet` already appended; literal didn't
             d.transcript.append(Turn("assistant", text))
-        app.state.sessions.append_transcript(scope, sid, {"role": "assistant", "by": "", "text": text})
+        app.state.sessions.append_transcript(scope, sid, _entry(d.transcript[-1]))
         await _conv_broadcast(app, {"type": "assistant_final", "text": text, "llm": d.active})
     meta["greeted"] = True                                     # mark greeted even if empty → never retry
     app.state.sessions.save_meta(scope, sid, meta)
+
+
+def _present(app: FastAPI) -> bool:
+    """Someone is here to be spoken to: a connected client, in the conversation (not shell mode), allowed in
+    the live session. A greeting with nobody listening would sit unheard in the transcript — and, because
+    it resets the gap, would also swallow the welcome he should get when he does arrive."""
+    return any(not c.in_shell and _permitted(app, c) for c in app.state.hub.conns)
+
+
+async def _maybe_resume(app: FastAPI) -> None:
+    """Welcome him back (docs/specs/agents.md §7.5 `on_resume`): when someone is present in a session that
+    already has a conversation, and the last exchange was more than `after_hours` ago, speak one opening
+    line — generated from the agent's instruction with `{gap}` filled ("about a week"), or literal `text`.
+
+    Called on every world-state reconcile and on every client connect; the gap itself is the once-guard,
+    because the welcome is a stamped transcript entry and so closes the gap it answered. Never for a
+    visit, never under a turn in flight (that turn is already the return), never twice concurrently."""
+    cur = _current_session(app)
+    d = app.state.shell.director if app.state.shell else None
+    if d is None or cur is None or _visitor(app) or not d.transcript or app.state.turn_active:
+        return
+    spec = (getattr(d.agent, "session", {}) or {}).get("on_resume")
+    if not isinstance(spec, dict) or not (spec.get("generate") or spec.get("text")):
+        return
+    if getattr(app.state, "resuming", False) or not _present(app):
+        return
+    try:
+        threshold = float(spec.get("after_hours", 4)) * 3600
+    except (TypeError, ValueError):
+        threshold = 4 * 3600
+    app.state.resuming = True                                  # set before any await: one welcome at a time
+    try:
+        async with app.state.floor_lock:
+            last = d.last_spoke()                              # re-read under the floor: a turn may have landed
+            gap = (clock.now() - last).total_seconds() if last is not None else 0
+            if last is None or gap <= threshold or _current_session(app) != cur:
+                return
+            words = clock.gap_words(gap)
+            try:
+                if spec.get("generate"):
+                    text = (await d.greet(str(spec["generate"]).replace("{gap}", words))).strip()
+                else:
+                    text = str(spec["text"]).replace("{gap}", words).strip()
+                    if text:
+                        d.transcript.append(Turn("assistant", text, ts=clock.stamp()))
+            except Exception as exc:  # noqa: BLE001 — a welcome must never strand the session
+                await _conv_broadcast(app, {"type": "notice", "text": f"[welcome-back failed: {exc}]"})
+                return
+            if not text:
+                return
+            scope, sid = cur
+            app.state.sessions.append_transcript(scope, sid, _entry(d.transcript[-1]))
+            await _conv_broadcast(app, {"type": "assistant_final", "text": text, "llm": d.active})
+    finally:
+        app.state.resuming = False
 
 
 def _persist_new_turns(app: FastAPI, before: int) -> None:
@@ -644,6 +718,7 @@ async def _reconcile_state(app: FastAPI, state: dict) -> None:
     _sync_transcript(app)                                # (re)load the live session's saved dialog (step 2)
     _maybe_seed(app)                                     # seed a new session's agent-state once (step 5b)
     await _maybe_greet(app)                              # speak a new session's opening line once (step 4b)
+    await _maybe_resume(app)                             # …or welcome him back after a long gap (§7.5)
     await _apply_bumps(app)                              # private session ⇒ shell non-owner clients (step 6c)
     await _broadcast_context(app)
 
@@ -782,6 +857,7 @@ def build_app(settings: Settings, *, agent: Optional[str] = None, user: str = DE
         app.state.tags_seen: set[str] = set()            # every speech tag any client has registered (see _render_for)
         app.state.sessions = SessionRepository(USERS_DIR)  # transcript store; tests may repoint at a tmp
         app.state.loaded_session = None                  # (scope, sid) whose transcript is loaded (step 2)
+        app.state.resuming = False                       # a welcome-back is being spoken (`_maybe_resume`)
         app.state.floor_lock = asyncio.Lock()            # serializes turns against a follower re-bind (C2)
         app.state.expect_agent = None                    # an agent switch THIS server asked for → don't
         #                                                  announce it twice (see _reconcile_state)
@@ -855,6 +931,9 @@ def build_app(settings: Settings, *, agent: Optional[str] = None, user: str = DE
             # is the existing reply (the CLI shows it; voice holds the speech for the floor — `TurnFloor`
             # in conjure/voice.py); it could never fire for a same-connection follow-up before, because the
             # follow-up was never read.
+            # He may be arriving after a long absence — welcome him back (§7.5). A task, not an await: a
+            # generated line takes an LLM turn, and the read loop below must already be running.
+            asyncio.create_task(_maybe_resume(app))
             inflight: Optional[asyncio.Task] = None
             while True:
                 msg = await websocket.receive_json()

@@ -162,7 +162,7 @@ user-first, first match wins. `list_agents()` annotates each name `bundled` or `
   "context": ["space://current"],               // MCP resources injected each turn (§5.3)
   "dynamics": ["fireflies", "water", "grab"],  // required allow-list (specs/dynamics.md §9)
   "world":   { "outdoor": false, "on_create": [ … ], "on_exit": [] },  // §7.5
-  "session": { "public": true, "serves": "everyone", "greeting": "…", "first_world": { … } },  // §7.5, §9.4
+  "session": { "public": true, "serves": "everyone", "greeting": "…", "on_resume": { … }, "first_world": { … } },  // §7.5, §9.4
   "visiting_agents": ["builder"],              // other agents of yours allowed to work in these worlds (§8.4)
   "state":   { "quest": { "seed": …, "schema": …, "inject": "{quest}", "scope": "session" } }  // §7.4
 }
@@ -325,6 +325,7 @@ async. Today:
 |---|---|
 | `{user}` | the **speaker of this turn** (`_speaker`), not a fixed launch identity |
 | `{context}` | the agent's `context` MCP resources, concatenated (`_fetch_context`) |
+| `{time}` | the time of day in words and, past an hour's silence, the gap since the last exchange — *"It is late evening, a Thursday. About a week since you last spoke."* (`Director._time`, `conjure/clock.py`). Never a clock reading. Local zone of the agent server, or `CONJURE_TZ` (an IANA name; a bad one falls back to local) |
 | per-doc, e.g. `{quest}` | the live session's state doc as JSON (§7.4) |
 | `{speech}` | **client-registered prompting**: the speech-tag guidance of every connected voice client's TTS engine, composed (`Director.client_prompts`); empty — section dropped — while no listener renders tags |
 
@@ -824,6 +825,16 @@ The agent server keys the transcript on the live `(scope, session)`:
 Full replay: the whole saved transcript goes back into the Director, and the model's view is bounded by
 `history_cap` rather than by trimming what's stored.
 
+**Entries are `{role, by, text, ts}`.** `ts` is ISO 8601 UTC to the second (`clock.stamp`): a user turn
+is stamped when he spoke (before the model's latency), an assistant turn when it finished, a greeting
+when it was said. `_entry` stamps any turn that has none and writes the stamp back to the live `Turn`, so
+memory and disk agree. Entries from before timestamps load with `ts = ""`; for those, `_sync_transcript`
+sets `Director.resumed_at` from the transcript file's mtime, and `Director.last_spoke()` — the newest
+stamped entry, else that mtime — is what `{time}` and `on_resume` measure the gap from. Session meta
+gains `created` at mint; there is no `last_active` field, because the transcript already says when the
+conversation last moved and a second copy would only drift. The model never sees per-turn stamps —
+only the coarse `{time}` line, and only if the prompt references it.
+
 ### 7.4 Agent state
 
 Two separate schemas, deliberately: the **MCP tool contract** is generic and agent-agnostic; the **data
@@ -889,6 +900,7 @@ code. Three hooks, chained:
 | `world.on_create` | `world` | **every** world created in the scope |
 | `session.first_world.on_create` | `session` | **only** the session's first world, after the above |
 | `session.greeting` / `session.state` | `session` | **once**, at session mint |
+| `session.on_resume` | `session` | on **return** to a session with a conversation, after a long gap (below) |
 
 A step is either a **sync** step — a name in `_WORLD_COMMANDS` (`show_edges`, `show_annotations`,
 `set_sky_color`), compiled straight to an env patch — or a **generative** step, run for real. Both are
@@ -949,6 +961,28 @@ not retro-greet it". That makes writing the flags an obligation of **every** pat
 not just `/session/new`: `_ensure_session` (`server.py:348`) marks one fresh too, because it is what an
 **agent switch** and the boot fallback mint through. Omitting them there meant a session born of an agent
 switch skipped its constructor permanently — no state seeded, no greeting, with no error anywhere.
+
+**Welcome back — `session.on_resume`.**
+
+```jsonc
+"session": { "on_resume": { "after_hours": 4,
+  "generate": "He's back after {gap}. Greet him in the room you left; pick up one open thread. One or two sentences." } }
+```
+
+`_maybe_resume` speaks one line when **all** hold: a host session (never during a visit), a non-empty
+transcript, no turn in flight, someone **present** — a connected client in the conversation (not shell
+mode) that the session admits — and `now − last_spoke() > after_hours` (default 4). `generate` runs one
+tool-less `Director.greet` turn under the floor lock with `{gap}` filled with the coarse gap ("about a
+week"); `text` is a literal line, `{gap}` filled the same way. The agent's state docs are already in the
+system prompt, so the instruction can name them ("one open thread") without injecting them. The result
+is stamped, persisted and broadcast like a greeting.
+
+It is called on every reconcile **and** on every client connect (as a task, so the read loop is already
+running when a generated line takes its LLM turn). **The gap is the once-guard:** the welcome is a
+stamped entry, so it closes the gap it answered, and a reconnect, a re-sync or a restart finds nothing to
+say. Requiring presence is what makes that safe — a welcome spoken to an empty room would also close the
+gap, and he would arrive to silence. A `resuming` flag stops two connects racing; the gap is re-read
+under the floor in case his own first line landed first (then that turn *is* the return).
 
 The `world.on_exit` block is declared and read by nothing.
 

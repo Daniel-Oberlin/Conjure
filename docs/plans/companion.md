@@ -1,6 +1,6 @@
 # Plan — a companion with a past, a body and initiative
 
-**Status:** all phases open · **Opened:** 2026-11-25 · **Blocked on:** nothing for phases 0–4;
+**Status:** phases 0–2 built (2026-11-26), 3–11 open · **Opened:** 2026-11-25 · **Blocked on:** nothing for phases 0–4;
 phase 5's gaze and blink ride on [`gaze-and-blink.md`](./gaze-and-blink.md) · **Built on:**
 [`agent-jobs.md`](./agent-jobs.md) — every turn she runs with nobody present (consolidation,
 reflection, inner thoughts, "while you were away", owner email) is an agent job, declared, budgeted
@@ -174,6 +174,16 @@ host's agent docs.
 
 ## 4. Phase 2 — a clock, and a hello that notices you were gone
 
+**Status (2026-11-26): built** — `ts` on entries, `{time}` and `session.on_resume` are in
+[`specs/agents.md`](../specs/agents.md) §5.3, §7.3, §7.5 (`conjure/clock.py` holds the wording); the
+companion's prompt has a "When it is" section and her `agent.json` an `on_resume` (4 h). **Changed from
+the sketch below:** no `last_active` in session meta — the gap is measured from the newest stamped
+transcript entry (or the file's mtime for older transcripts), so there is one record of when you last
+spoke, not two. The welcome waits until someone is **present** (a conversation client the session
+admits), because a welcome to an empty room would close the gap and he'd arrive to silence. `{gap}` is
+filled in the instruction; state docs are already in the system prompt, so `{relationship}` isn't
+re-injected there. The timezone is the agent server's or `CONJURE_TZ`; per-user override deferred.
+
 1. **`ts` on every entry.** `_entry` (`agent_server.py:323`) adds `"ts"` (ISO 8601, UTC); `_turn`
    tolerates its absence. Session meta gains `created` and `last_active`.
 2. **A `{time}` injection.** One row in `_injections()`: local time of day in words ("late evening, a
@@ -238,11 +248,30 @@ already handled; a per-job `model` override exists if cost bites). It reads the 
 `relationship` and `self` (reflection, Generative-Agents style) — **written through the same schema
 validator**, so it can't corrupt them.
 
-**Retrieval.** A new injection `{episodes}`: the top k (default 4) by
-`recency × importance × relevance × place`, where relevance is embedding similarity to the last user
-turn (reuse `library.py`'s embedding stack), and `place` boosts episodes in the current world and
-within a few metres of the user's head. Walking back into the room where something happened brings it
-up. Results under a floor score are omitted, not padded.
+**Retrieval — in two steps, embeddings only when the count needs them** (decided 2026-11-26). A new
+injection `{episodes}`:
+
+1. **First: no embeddings.** While her episodes are few (tens, not hundreds), `{episodes}` is the
+   episodes **of the current world** (newest and most important first, capped), plus the pre-session
+   briefing (§17.1 idea 1) once it exists. The model does the matching from the summaries itself —
+   better than any similarity score at this size, and no new dependency.
+2. **Then: a local text embedder,** switched on when the injected episodes make the prompt heavy. The
+   trigger is measured, not guessed: the consolidator logs the episode count and the size of
+   `{episodes}` per turn (see **Measure**). Then `{episodes}` becomes the top k (default 4) by
+   `recency × importance × relevance × place`: relevance is embedding similarity to the last user turn,
+   and `place` boosts episodes in the current world and within a few metres of his head. Walking back
+   into the room where something happened still brings it up. Results under a floor score are omitted,
+   not padded.
+
+**The embedder must be local and for text.** `conjure/embeddings.py`'s SigLIP is an image–text model,
+weak at sentence-to-sentence similarity; episodes need a small local text model (bge / nomic class,
+via sentence-transformers or Ollama). A provider embedding API would send every memory out, which a
+`private_only` agent rules out. Embeddings also catch near-duplicates when the consolidator writes.
+
+**Mem0 is deferred to step 2.** What it offers is mostly embedded storage and search, so it is decided
+when step 2 arrives — by a spike on a real session (its extraction on her own model with our prompt,
+refusals, recall quality) against our own extractor. Its fact add/update/delete pass is worth borrowing
+either way; its delete-on-contradiction is not (episodes are superseded, never erased).
 
 **Corrections.** "That's not true" / "not anymore" → a director tool `episode_forget(id)` sets
 `superseded_by`; retrieval skips superseded episodes. Profile facts already override by write.
@@ -257,11 +286,12 @@ up. Results under a floor score are omitted, not padded.
 }
 ```
 
-**Tests:** consolidation is idempotent per range; retrieval ordering with fixed embeddings; place
-boost; superseded episodes never surface; the consolidator never runs during a live turn.
+**Tests:** consolidation is idempotent per range; step 1 injects the current world's episodes within
+the cap; step 2 retrieval ordering with fixed embeddings; place boost; superseded episodes never surface; the consolidator never runs during a live turn.
 **Lands in:** `specs/agents.md` new §7.7; roadmap Phase 6 ("semantic recall of worlds") cross-links.
-**Measure:** log which episodes were retrieved per turn — this is the data phase 10's "why did you
-say that" reads, and the only way to tune k and the weights.
+**Measure:** log the episode count and the size of `{episodes}` per turn (the trigger for step 2), and
+which episodes were injected — the data phase 10's "why did you say that" reads, and the only way to
+tune k and the weights.
 
 ---
 
@@ -602,7 +632,7 @@ unverified):
 |---|---|---|
 | voice pipeline: LLM→TTS streaming, end-of-turn detection, interruptions (phase 8) | **Pipecat**, **LiveKit Agents** | strongest case for using; spike against the 5.9 s before designing phase 8 in-house. Whole pipeline, or just pieces (an open end-of-turn model, a sentence aggregator) — adopting it whole means re-plumbing the voice server and the headset audio link |
 | lip sync (phase 5e) | phoneme timings from Kokoro's own G2P; small web-audio libraries (e.g. **wLipSync**) for Grok TTS; **NVIDIA Audio2Face** (believed open-sourced 2025, unverified) | use; don't write a lip-sync engine |
-| episode store: extraction, dedupe, update, search (phase 4) | **Mem0** (open source); **Graphiti/Zep** | maybe Mem0 after a spike — only if its extraction LLM can be pointed at the agent's own model (agent-jobs §10.1). Graphiti needs a graph DB: overkill |
+| episode store: extraction, dedupe, update, search (phase 4) | **Mem0** (open source); **Graphiti/Zep** | deferred to phase 4 step 2 (embeddings), decided by a spike then — only if its extraction LLM can be pointed at the agent's own model (agent-jobs §10.1). Graphiti needs a graph DB: overkill |
 | identity/safety evals (phase 9) | **promptfoo**, **DeepEval**, or the judge in `local-llms.md` | use something; reusing the local-llms judge keeps it in one place |
 | job scheduling (agent-jobs §3) | **APScheduler** or an asyncio task | optional; take APScheduler if cron parsing and missed runs get fiddly |
 

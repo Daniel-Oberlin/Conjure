@@ -52,7 +52,7 @@ from .llm import build_image_generators, select_generator, vendor_for
 from .rooms import display_name as rooms_display_name, prune_phantoms, resolve_rooms, room_id_for
 from .plane_anchor import author_anchor, solve_anchor
 from .schema import Patch
-from . import config, namespace
+from . import clock, config, namespace
 from .world import (_MRU_CAP, MIGRATED_SID, loose, SessionRepository, SpaceStore, WorldRepository, WorldStore,
                     NAME_SEGMENT, _set_path, clean_name, fold_accents, migrate_cache_to_users,
                     migrate_env_room_to_space_presentation,
@@ -384,7 +384,7 @@ def _ensure_session(scope: str, sid: str | None = None, *, active_world: str | N
             "id": sid, "owner": user, "agent": agent_of(scope), "title": "Session 1",
             "public": _agent_session_public(scope),
             "active_world": active_world or worlds.get_active(scope) or "",
-            "llm": "", "greeted": False, "seeded": False})
+            "llm": "", "greeted": False, "seeded": False, "created": clock.stamp()})
     sessions.set_active(scope, sid)
     return sid
 
@@ -2255,7 +2255,7 @@ async def session_new(req: SessionRef) -> dict:
         "id": sid, "owner": user, "agent": agent_of(req.scope),
         "title": title or f"Session {sid.split('-')[-1]}",
         "public": _agent_session_public(req.scope),
-        "active_world": "", "llm": "", "greeted": False, "seeded": False})
+        "active_world": "", "llm": "", "greeted": False, "seeded": False, "created": clock.stamp()})
     wdir = sessions.worlds(req.scope, sid)     # explicit target — the active-pointer flip is _switch_to's
     wid = wdir.save(wname, raw)                # upsert by name → mints the permanent id
     wdir.set_active(wid)
