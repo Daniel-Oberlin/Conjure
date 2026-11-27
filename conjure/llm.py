@@ -22,6 +22,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Awaitable, Callable, Optional, Protocol
 
+from .actions import render as render_actions
 from .config import Settings
 
 
@@ -34,6 +35,7 @@ class Turn:
     by: str = ""  # for a *user* turn, WHO spoke (the human's id); "" for assistant turns. This is the
                   # only attribution the transcript carries — never the LLM (a switch stays invisible).
     ts: str = ""  # when it was said — ISO 8601 UTC (`clock.stamp`); "" on entries older than timestamps
+    actions: str = ""  # an assistant turn's tool calls that changed something, one line (`conjure.actions`)
 
 
 @dataclass
@@ -75,7 +77,7 @@ def _messages(history: list[Turn]) -> list[tuple[str, str]]:
         if t.speaker == "user":
             out.append(("user", f"{t.by}: {t.text}" if t.by else t.text))
         else:
-            out.append(("assistant", t.text))
+            out.append(("assistant", render_actions(t.text, getattr(t, "actions", ""))))
     return out
 
 

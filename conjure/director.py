@@ -32,7 +32,7 @@ from typing import Awaitable, Callable, Optional
 
 from .agents import (AgentDef, ServerSpec, load_agent, load_server_registry, resolve_llm_sections,
                      scoped_roster)
-from . import clock
+from . import actions as actions_mod, clock
 from .config import DEFAULT_USER, Settings, scope_for
 from .llm import LLM, ToolSpec, Turn, build_roster
 
@@ -57,6 +57,17 @@ REPEAT_LIMIT = 2
 # voice client's TTS engine needs (conjure/tts.py). A new kind of client prompting is a new slot here, a
 # `register` field on the wire (agent_server), and a placeholder in the agents that want it.
 CLIENT_PROMPT_SLOTS: tuple[str, ...] = ("speech",)
+
+# Rolling summary (docs/specs/agents.md §5.4). Turns that fall out of the `history_cap` window are folded
+# into `Director.summary`, FOLD_BATCH at a time, so a long session keeps its beginning without a call per
+# turn. The instruction is the runtime's default; an agent overrides it with `session.summary.instruction`.
+FOLD_BATCH = 10
+SUMMARY_INSTRUCTION = (
+    "You keep the running summary of a long conversation, for the assistant who is having it: what it "
+    "needs in order to carry on as if it remembered the beginning. Update the summary with the new turns "
+    "below. Keep: what happened and was done, what was decided, preferences and boundaries that came up, "
+    "unresolved threads, and the emotional tone. Drop small talk and repetition. Third person, past "
+    "tense, plain prose, under 250 words. Reply with the summary only.")
 
 
 class Busy(RuntimeError):
@@ -237,6 +248,10 @@ class Director:
         # placeholder, so an agent frames it like any other injection (`{#speech}…{speech}…{/speech}`)
         # and the Director still carries no text of its own. Empty slot ⇒ the section is dropped.
         self.client_prompts: dict[str, str] = {}
+        # The rolling summary of the turns before the history window, and how many transcript entries it
+        # covers. Loaded from the session's summary.json by the agent server; advanced by `fold`.
+        self.summary: str = ""
+        self.summary_upto: int = 0
 
     def context_stats(self) -> dict:
         """What the model is being sent, for a front-end to display: how many transcript turns exist vs
@@ -262,6 +277,50 @@ class Director:
         Turn-count is a simple, predictable knob; a per-model token budget can refine it later."""
         cap = getattr(self._settings, "history_cap", 0) or 0
         return list(self.transcript[-cap:]) if cap > 0 else list(self.transcript)
+
+    def wants_summary(self) -> bool:
+        """Summarizing is opt-in by reference: an agent whose prompt never shows `{summary}` would pay for
+        a call nobody reads."""
+        p = self._prompt or ""
+        return "{summary}" in p or "{#summary}" in p
+
+    def pending_fold(self) -> Optional[tuple[int, int]]:
+        """The transcript range `[start, end)` to fold next, or None. `end` is where the history window
+        begins, so the model never loses a turn between summary and window; it waits for FOLD_BATCH new
+        entries out of the window rather than folding one at a time."""
+        cap = getattr(self._settings, "history_cap", 0) or 0
+        if cap <= 0:
+            return None
+        end = len(self.transcript) - cap
+        start = min(self.summary_upto, max(end, 0))
+        return (start, end) if end - start >= FOLD_BATCH else None
+
+    async def fold(self, start: int, end: int) -> str:
+        """Fold transcript entries `[start, end)` into the summary with one tool-less call on the active
+        LLM, and return the new text — the caller stores it (`summary`, `summary_upto`) only if nothing
+        moved underneath. Runs OFF the floor, after a turn: it neither holds `_busy` nor touches the
+        transcript, so it never blocks the next turn."""
+        lines = []
+        for t in self.transcript[start:end]:
+            who = (t.by or "user") if t.speaker == "user" else "assistant"
+            lines.append(f"{who}: {t.text}")
+            if getattr(t, "actions", ""):
+                lines.append(f"  (did: {t.actions})")
+        session = (getattr(self.agent, "session", None) or {}) if self.agent else {}
+        instruction = ((session.get("summary") or {}).get("instruction") if isinstance(session.get("summary"), dict)
+                       else None) or SUMMARY_INSTRUCTION
+        prior = self.summary.strip() or "(none yet)"
+        user_text = f"Summary so far:\n{prior}\n\nNew turns:\n" + "\n".join(lines)
+
+        async def _noop_exec(name, args):
+            return ""
+
+        async def _noop_emit(t, *, final):
+            return None
+
+        text = await self.roster[self.active].run_turn(system=instruction, history=[], user_text=user_text,
+                                                       tools=[], execute_tool=_noop_exec, emit=_noop_emit)
+        return (text or "").strip()
 
     def last_spoke(self):
         """When the conversation last moved: the newest stamped transcript entry, else `self.resumed_at`
@@ -344,6 +403,7 @@ class Director:
             ("user", lambda: self._speaker),      # WHO is speaking this turn (human identity; per-turn)
             ("context", self._fetch_context),     # live MCP context resources (async; docs/specs/agents.md §5.3)
             ("time", self._time),                 # time of day in words + the gap since the last exchange
+            ("summary", lambda: self.summary),    # the turns before the history window, folded (§5.4)
         ]
         # Client-registered prompting, one placeholder per slot. Always registered — an unreferenced
         # placeholder costs nothing, and a referenced one must be FILLED (to "") when no client has
@@ -603,6 +663,7 @@ class Director:
         llm = self.roster[self.active]
 
         async def emit(t, *, final):
+            t = actions_mod.strip_markers(t)              # a model echoing its history's ⟦did: …⟧ line
             # Log intermediate spoken text (acks like "On it", and any pre-tool narration) under the
             # agent.llm tag; the final reply is logged once below under the same tag. This is what
             # surfaces e.g. a "let me check the world model" preamble that otherwise only reaches TTS.
@@ -627,8 +688,11 @@ class Director:
                 return (f"error: you have already called {n} with these exact arguments "
                         f"{calls[key] - 1} times in this turn and it is not being run again. "
                         f"It already succeeded — stop calling it and reply to the user.")
-            return await self._execute_tool(n, a, on_tool, who)
+            result = await self._execute_tool(n, a, on_tool, who)
+            done.append((n, a, result))                   # → this turn's `actions` line
+            return result
 
+        done: list[tuple[str, dict, str]] = []
         said = clock.stamp()                              # when he spoke — before the model's latency
         system = await self._system()
         # Label the CURRENT utterance with its speaker, exactly as `_messages` labels history — so the
@@ -657,6 +721,8 @@ class Director:
             emit=emit,
         )
         self.transcript.append(Turn("user", text, by=speaker, ts=said))   # attribute the turn to who spoke
-        self.transcript.append(Turn("assistant", final, ts=clock.stamp()))  # no LLM attribution (switch invisible)
+        final = actions_mod.strip_markers(final)
+        self.transcript.append(Turn("assistant", final, ts=clock.stamp(),   # no LLM attribution (switch invisible)
+                                    actions=actions_mod.summarize(done)))
         await self._log(who, final.strip())
         return final

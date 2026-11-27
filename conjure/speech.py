@@ -135,7 +135,15 @@ def number_signs(text: str) -> str:
 
 # Ordered. Asterisks first: stripping them can't create an emoji, but an emoji name could contain
 # characters a later stage cares about.
+def drop_action_notes(text: str) -> str:
+    """Remove a `⟦did: …⟧` action line a model copied from its history into a reply (conjure/actions.py).
+    The Director already strips them from what it stores; this catches a streamed chunk on its way out."""
+    from .actions import strip_markers
+    return strip_markers(text)
+
+
 _STAGES: tuple[tuple[str, Callable[[str], str]], ...] = (
+    ("action notes", drop_action_notes),
     ("asterisks", drop_asterisks),
     ("emoji", name_emoji),
     ("number signs", number_signs),

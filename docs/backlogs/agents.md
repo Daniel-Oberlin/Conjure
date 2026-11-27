@@ -192,24 +192,11 @@ another's world. Deliberately out of scope.
 
 ## Context and the transcript
 
-**Rolling summarization.** Full replay is right for now, but a long session will exceed the active
-model's context window. `history_cap` is a blunt turn count that drops the oldest turns from the model's
-view outright. The generic, model-agnostic fix:
-
-- the prompt and injections are always rebuilt fresh and never trimmed;
-- keep a recent tail verbatim (last K turns, or last T tokens);
-- when prompt + injections + transcript exceed a budget — a fraction of the **active model's** window,
-  so the budget is per-model — summarize the older head into a compact running summary and feed that in
-  place of those turns, re-summarizing incrementally as the tail ages;
-- the on-disk `transcript.jsonl` stays complete. Trimming affects only the *context view*; the full
-  transcript remains the source of truth and the compacted context is a derived projection of it — the
-  same "truth on disk, derived view in memory" pattern as the world doc vs its deltas.
-
-Two things keep it safe rather than lossy: **durable facts live in the state store, not the dialog**, so
-the map, inventory and variables survive summarization untouched; and the summary prompt can be
-agent-tunable, with the option to **pin** key turns (the greeting, pivotal decisions) so they're never
-summarized away. `session.json.summary` is the storage hook. A **per-model token budget** for the
-trim is separately shelved below (harvested from the old flat backlog).
+**Summarization — what's left.** The rolling summary is built (`specs/agents.md` §5.4: fold the turns
+that leave the `history_cap` window, opt-in by `{summary}`). Still open: **pinned turns** that are never
+folded (the greeting, a pivotal decision — needs a way for the agent to mark one); a **per-model token
+budget** instead of a turn count, shelved below; and a summary that grows past its 250-word instruction
+over a very long session (a second-level roll-up — companion plan §17.1 idea 3).
 
 **Backlog on join.** A connecting client is replayed the **whole** transcript. At some length that wants
 a last-N bound, which affects what a late joiner sees.
