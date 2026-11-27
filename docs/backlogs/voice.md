@@ -345,6 +345,24 @@ currently installed.
 If the seam is built, design it against **two real implementations**. A seam designed around one real
 client and one imagined client is usually wrong for the imagined one.
 
+## Latency
+
+Measured in [`docs/investigations/voice-latency.md`](../investigations/voice-latency.md) (2026-11-27):
+STT ≈ 1.0 s after he stops, TTS ≈ 0.25 s to first audio, and the model is everything else — 6.4 s for
+`grok-4` (the companion's), ≈ 1.1 s for a non-reasoning model.
+
+- **Companion on a non-reasoning model.** `CONJURE_XAI_DIRECTOR_MODEL=grok-4.20-0309-non-reasoning`
+  saves ~5 s a turn. Gate on one real evening: tool calls, memory writes, no repeat loops. If the
+  builder needs the reasoning model, the knob wants to become per agent rather than global.
+- **Streaming adapters.** `ClaudeLLM.run_turn` and `_OpenAICompatibleLLM.run_turn` call the blocking
+  `create()`, so the first word waits for the whole hop. Stream, and `emit` each completed sentence
+  (the voice client already speaks each event as its own utterance). Two traps: a wrapping tag
+  (`<whisper>…</whisper>`) that spans the sentence boundary must not be split, and `strip_markers` must
+  run on partial text without eating a sentence that merely contains `⟦`. Worth ~0.5 s on fast models,
+  ~3 s on Sonnet.
+- **Endpointing.** The xAI STT default waits ~400 ms of silence; ~250 ms might be safe. Test with real
+  speech only — a synthetic clip has no mid-thought pauses.
+
 ## Smaller open items
 
 - **Decoder vocabulary.** `faster_whisper.transcribe` accepts `initial_prompt` and `hotwords`; pipecat's
