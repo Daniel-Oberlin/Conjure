@@ -327,13 +327,16 @@ def _entry(turn: "Turn") -> dict:
     and written back so the live Director sees the same instant)."""
     if not getattr(turn, "ts", ""):
         turn.ts = clock.stamp()
-    return {"role": turn.speaker, "by": turn.by, "text": turn.text, "ts": turn.ts}
+    entry = {"role": turn.speaker, "by": turn.by, "text": turn.text, "ts": turn.ts}
+    if getattr(turn, "actions", ""):
+        entry["actions"] = turn.actions                  # what the turn did (§7.3) — only when it did something
+    return entry
 
 
 def _turn(entry: dict) -> "Turn":
     """Back-compatible: entries written before timestamps have no `ts` and load with ts=""."""
     return Turn(entry.get("role", "user"), entry.get("text", ""), by=entry.get("by", ""),
-                ts=entry.get("ts", "") or "")
+                ts=entry.get("ts", "") or "", actions=entry.get("actions", "") or "")
 
 
 def _sync_transcript(app: FastAPI) -> None:
@@ -350,6 +353,12 @@ def _sync_transcript(app: FastAPI) -> None:
     scope, sid = cur
     d.transcript = [_turn(e) for e in app.state.sessions.read_transcript(scope, sid, visitor)]
     d.resumed_at = _transcript_mtime(app, scope, sid, visitor)   # the gap for pre-timestamp transcripts
+    saved = app.state.sessions.read_summary(scope, sid, visitor)   # the rolling summary (§5.4)
+    upto = saved.get("upto") if isinstance(saved.get("upto"), int) else 0
+    if 0 < upto <= len(d.transcript):
+        d.summary, d.summary_upto = str(saved.get("text") or ""), upto
+    else:                                                    # none, or it outran the transcript: start over
+        d.summary, d.summary_upto = "", 0
     bind = getattr(d, "bind_state", None)                    # point state_* tools + {…} injections at this
     if bind:                                                 # session's state store (step 5, decision A)
         bind(_state_view(app, scope, sid, visitor, d.agent))
@@ -578,6 +587,40 @@ async def _maybe_resume(app: FastAPI) -> None:
         app.state.resuming = False
 
 
+async def _maybe_fold(app: FastAPI) -> None:
+    """Fold the turns that have fallen out of the history window into the session's rolling summary
+    (docs/specs/agents.md §5.4) — after a turn, never during one: it holds no floor and the next turn
+    doesn't wait for it. Only for an agent whose prompt shows `{summary}`, FOLD_BATCH entries at a time,
+    one fold at a time. The result is kept only if nothing moved underneath (same Director, same
+    session, transcript not cleared); a failed call leaves the old summary in place."""
+    d = app.state.shell.director if app.state.shell else None
+    cur = _current_session(app)
+    wants = getattr(d, "wants_summary", None)
+    if d is None or cur is None or not callable(wants) or not wants() or getattr(app.state, "folding", False):
+        return
+    span = d.pending_fold()
+    if span is None:
+        return
+    visitor = _visitor(app)
+    start, end = span
+    app.state.folding = True
+    try:
+        try:
+            text = await d.fold(start, end)
+        except Exception as exc:  # noqa: BLE001 — a summary is an optimisation; never surface it as a fault
+            import logging
+            logging.getLogger(__name__).warning("summary fold failed: %s", exc)
+            return
+        still = (app.state.shell.director is d and _current_session(app) == cur and _visitor(app) == visitor
+                 and len(d.transcript) >= end and d.summary_upto == start)
+        if not text or not still:
+            return
+        d.summary, d.summary_upto = text, end
+        app.state.sessions.write_summary(*cur, {"text": text, "upto": end, "ts": clock.stamp()}, visitor)
+    finally:
+        app.state.folding = False
+
+
 def _persist_new_turns(app: FastAPI, before: int) -> None:
     """Append the turns the Director added this turn (its transcript grew past `before`) to the live
     session's `transcript.jsonl`. No-op until a session is known."""
@@ -632,6 +675,7 @@ async def _handle_turn(app: FastAPI, conn: Conn, text: str) -> None:
             finally:
                 app.state.turn_active = False
                 await _broadcast_context(app)            # the turn moved the counts — refresh every status bar
+            asyncio.create_task(_maybe_fold(app))        # fold turns that left the window — off the floor
         elif shell.is_open_shell(cmd):                   # ---- enter shell mode (this connection only)
             conn.in_shell = True
             await conn.send({"type": "notice", "text": "Shell — deterministic commands. Nouns act on "
@@ -833,6 +877,7 @@ def _make_clear_transcript_hook(app: FastAPI, shell: Shell):
         cur = _current_session(app)
         if d is not None:
             d.transcript = []
+            d.summary, d.summary_upto = "", 0            # it summarized turns that are gone
         if cur is not None:
             app.state.sessions.clear_transcript(*cur, _visitor(app))
         if on_text:
@@ -858,6 +903,7 @@ def build_app(settings: Settings, *, agent: Optional[str] = None, user: str = DE
         app.state.sessions = SessionRepository(USERS_DIR)  # transcript store; tests may repoint at a tmp
         app.state.loaded_session = None                  # (scope, sid) whose transcript is loaded (step 2)
         app.state.resuming = False                       # a welcome-back is being spoken (`_maybe_resume`)
+        app.state.folding = False                        # a rolling-summary fold is in flight (`_maybe_fold`)
         app.state.floor_lock = asyncio.Lock()            # serializes turns against a follower re-bind (C2)
         app.state.expect_agent = None                    # an agent switch THIS server asked for → don't
         #                                                  announce it twice (see _reconcile_state)

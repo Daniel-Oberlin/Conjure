@@ -72,7 +72,7 @@ def test_the_stage_composes_both_in_order():
 def test_the_stage_is_data_so_a_case_can_be_added():
     """`_STAGES` is the extension point — the module's whole reason for existing separately."""
     from conjure import speech
-    assert [name for name, _ in speech._STAGES] == ["asterisks", "emoji", "number signs"]
+    assert [name for name, _ in speech._STAGES] == ["action notes", "asterisks", "emoji", "number signs"]
     assert all(callable(fn) for _, fn in speech._STAGES)
 
 

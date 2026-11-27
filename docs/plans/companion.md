@@ -1,6 +1,7 @@
 # Plan — a companion with a past, a body and initiative
 
-**Status:** phases 0–2 built (2026-11-26), 3–11 open · **Opened:** 2026-11-25 · **Blocked on:** nothing for phases 0–4;
+**Status:** phases 0–3 built (2026-11-26), 4–11 open — **paused 2026-11-27** at this stopping place while the
+external-agent boundary (Claude Code inhabiting a world) is built; phase 4 resumes on top of it · **Opened:** 2026-11-25 · **Blocked on:** nothing for phases 0–4;
 phase 5's gaze and blink ride on [`gaze-and-blink.md`](./gaze-and-blink.md) · **Built on:**
 [`agent-jobs.md`](./agent-jobs.md) — every turn she runs with nobody present (consolidation,
 reflection, inner thoughts, "while you were away", owner email) is an agent job, declared, budgeted
@@ -209,6 +210,15 @@ re-injected there. The timezone is the agent server's or `CONJURE_TZ`; per-user 
 ---
 
 ## 5. Phase 3 — the transcript remembers what she did, and stops forgetting the head
+
+**Status (2026-11-26): built** — `actions` and `{summary}` are in [`specs/agents.md`](../specs/agents.md)
+§5.4 (`conjure/actions.py`); the companion's prompt shows `{summary}`. **Changed from the sketch below:**
+the action line is tool name + salient args (`place_asset(query=candle, count=6)`), not hand-written
+prose per tool — generic, nothing to maintain per tool; it reads in history as `⟦did: …⟧`, a marker
+stripped from anything she says, so a copied line can't reach TTS as a speech tag. The summary lives
+in its own `summary.json`, not `session.json` (the world server writes the meta), folds 10 entries at a
+time on **her own model**, and is opt-in by the `{summary}` placeholder. **Deferred:** pinned turns
+(nothing marks one yet).
 
 1. **Action lines.** `_handle` (`director.py:588`) records only the utterance and the final reply.
    Add a compact `actions` field to the assistant entry, built from the tool calls of the turn:
@@ -445,6 +455,11 @@ and back-off.
 ---
 
 ## 10. Phase 8 — voice: cover the latency, then cut it
+
+**Measured 2026-11-27** ([`investigations/voice-latency.md`](../investigations/voice-latency.md)): the
+5.9 s figure below was Sonnet; her actual model, `grok-4`, reasons for ~6.4 s before a word (≈ 7.7 s end
+to end). **Step 0, before anything here:** move her to a non-reasoning model (≈ 2.4 s end to end, one
+`.env` line, gated on a real evening's tool use). Streaming (item 5) is then worth ~0.5 s, not seconds.
 
 1. **Backchannels (needs 5 + 6).** While VAD hears him: hold gaze, a small nod every few seconds,
    micro-expressions. At end of his turn, while the LLM thinks: a posture shift, optionally a soft

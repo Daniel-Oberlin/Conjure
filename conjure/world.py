@@ -811,8 +811,32 @@ class SessionRepository:
     def clear_transcript(self, scope: str, sid: str, visitor: Optional[str] = None) -> None:
         """Wipe a session's saved dialog (chat-history reset). Keeps the world, assets, and state docs —
         only the conversation JSONL is removed, so a fresh `read_transcript` returns []. Used by the shell
-        `clear` command to reset a bloated conversation that's degrading the model."""
+        `clear` command to reset a bloated conversation that's degrading the model. The rolling summary
+        goes with it — it summarizes turns that no longer exist."""
         self.transcript_path(scope, sid, visitor).unlink(missing_ok=True)
+        self.summary_path(scope, sid, visitor).unlink(missing_ok=True)
+
+    # -- rolling summary (docs/specs/agents.md §5.4) ----------------------------------------------
+    def summary_path(self, scope: str, sid: str, visitor: Optional[str] = None) -> Path:
+        """``summary.json`` beside the transcript — its own file, not a field of ``session.json``, because
+        the world server writes the meta and the agent server writes this, at different moments."""
+        return self.transcript_path(scope, sid, visitor).with_name("summary.json")
+
+    def read_summary(self, scope: str, sid: str, visitor: Optional[str] = None) -> dict:
+        """``{text, upto, ts}`` — `upto` is how many transcript entries the text covers. {} if none."""
+        p = self.summary_path(scope, sid, visitor)
+        try:
+            data = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def write_summary(self, scope: str, sid: str, data: dict, visitor: Optional[str] = None) -> None:
+        p = self.summary_path(scope, sid, visitor)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(p)                                     # atomic: a crash never leaves half a summary
 
     def read_transcript(self, scope: str, sid: str, visitor: Optional[str] = None) -> list[dict]:
         """The saved dialog as a list of entry dicts (empty if none). A torn final line (crash mid-append)

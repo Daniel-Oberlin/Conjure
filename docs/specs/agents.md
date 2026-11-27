@@ -325,6 +325,7 @@ async. Today:
 |---|---|
 | `{user}` | the **speaker of this turn** (`_speaker`), not a fixed launch identity |
 | `{context}` | the agent's `context` MCP resources, concatenated (`_fetch_context`) |
+| `{summary}` | the rolling summary of the turns before the history window (§5.4); empty until the first fold. Its presence in the prompt is what turns summarizing on |
 | `{time}` | the time of day in words and, past an hour's silence, the gap since the last exchange — *"It is late evening, a Thursday. About a week since you last spoke."* (`Director._time`, `conjure/clock.py`). Never a clock reading. Local zone of the agent server, or `CONJURE_TZ` (an IANA name; a bad one falls back to local) |
 | per-doc, e.g. `{quest}` | the live session's state doc as JSON (§7.4) |
 | `{speech}` | **client-registered prompting**: the speech-tag guidance of every connected voice client's TTS engine, composed (`Director.client_prompts`); empty — section dropped — while no listener renders tags |
@@ -400,7 +401,8 @@ Two things the implementation gets right and would be easy to get wrong:
 
 ### 5.4 The transcript and the model's view
 
-The transcript is a flat list of `Turn(speaker, text, by=)` — plain user/assistant, no LLM identity.
+The transcript is a flat list of `Turn(speaker, text, by=, ts=, actions=)` — plain user/assistant, no
+LLM identity.
 Two distinct things ride on it:
 
 - **What is stored and replayed to clients** — the whole thing, persisted to
@@ -409,6 +411,38 @@ Two distinct things ride on it:
   **turns** (default 40; `--history-cap`, `0` = unlimited). Older turns are dropped from the model's
   view only. The cap exists because context bloat degrades tool-calling well before the window fills —
   a bloated history was observed to make the director skip tool calls.
+
+**What a turn did — `actions`.** A transcript of words forgets the room: "There. Better?" says nothing
+about the candles. So `_handle` keeps every tool call it executed and `actions.summarize` turns them
+into one line on the assistant turn — tool name plus salient arguments, mechanically, never an LLM call:
+`place_asset(query=candle, count=6) ×2 · style_surface(surface=walls, color=deep red)`. Read-only calls
+(`list_*`, `get_*`, `search_*`, `query_*`, `describe_*`, `find_*`, `show_*`, `state_get/list/schema`),
+failed calls (result starting `error`), ids and vectors are left out; values clip at 40 chars, the line
+at 400; identical neighbours collapse to `×n`. The model sees it in history after that turn's reply as
+`⟦did: …⟧` (`llm._messages`, so every provider gets it). The marker is one no prose uses, and the
+guard against imitation: `actions.strip_markers` removes any copy a model writes into its own reply —
+in the Director (streamed chunks and the stored final) and again in `speech.for_speech` — because a
+bracketed note would otherwise reach a TTS engine that reads `[…]` as a speech tag.
+
+**The rolling summary — `{summary}`.** The cap used to drop the head outright. Now, for an agent whose
+prompt references `{summary}` (opt-in by reference — no placeholder, no call), turns that fall out of
+the window are **folded** into a running summary:
+
+- `pending_fold()` returns `[summary_upto, len − cap)` once at least `FOLD_BATCH` (10) entries have left
+  the window — never one at a time, and never past the window's start, so no turn is in neither.
+- `fold(start, end)` makes **one tool-less call on the active LLM** (the agent's own model, as for every
+  pass that reads the conversation): system = `session.summary.instruction` from `agent.json`, else the
+  runtime's `SUMMARY_INSTRUCTION`; user = the prior summary plus the new turns with their action lines.
+  It returns text and stores nothing.
+- `agent_server._maybe_fold` runs it **after** a turn, as a task, holding no floor — the next turn never
+  waits. One at a time (`app.state.folding`). The result is kept only if nothing moved underneath (same
+  Director, same session and visitor, transcript not cleared); then `summary` / `summary_upto` advance
+  and `summary.json` is written beside the transcript (`{text, upto, ts}`, atomically). A failed call is
+  logged and leaves the old summary in place.
+- `_sync_transcript` reloads it; a summary whose `upto` exceeds the transcript is discarded. `clear`
+  deletes it with the transcript.
+
+The on-disk transcript stays complete; the summary is a derived view, like the history window.
 
 `context_stats()` reports `{turns, cap, chars:{prompt, space, tools, history}}`, measured at the moment
 a turn is assembled (the only point where all four exist together). Characters, not tokens: every
@@ -825,7 +859,7 @@ The agent server keys the transcript on the live `(scope, session)`:
 Full replay: the whole saved transcript goes back into the Director, and the model's view is bounded by
 `history_cap` rather than by trimming what's stored.
 
-**Entries are `{role, by, text, ts}`.** `ts` is ISO 8601 UTC to the second (`clock.stamp`): a user turn
+**Entries are `{role, by, text, ts}`, plus `actions` on an assistant turn that changed something (§5.4).** `ts` is ISO 8601 UTC to the second (`clock.stamp`): a user turn
 is stamped when he spoke (before the model's latency), an assistant turn when it finished, a greeting
 when it was said. `_entry` stamps any turn that has none and writes the stamp back to the live `Turn`, so
 memory and disk agree. Entries from before timestamps load with `ts = ""`; for those, `_sync_transcript`
