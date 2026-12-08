@@ -1,7 +1,7 @@
 # Plan — a companion with a past, a body and initiative
 
 **Status:** phases 0–3 built (2026-11-26), 4–11 open — **paused 2026-11-27** at this stopping place while the
-external-agent boundary (Claude Code inhabiting a world) is built; phase 4 resumes on top of it · **Opened:** 2026-11-25 · **Blocked on:** nothing for phases 0–4;
+external-agent boundary ([`participants.md`](./participants.md)) is built; phase 4 resumes on top of it · **Opened:** 2026-11-25 · **Blocked on:** nothing for phases 0–4;
 phase 5's gaze and blink ride on [`gaze-and-blink.md`](./gaze-and-blink.md) · **Built on:**
 [`agent-jobs.md`](./agent-jobs.md) — every turn she runs with nobody present (consolidation,
 reflection, inner thoughts, "while you were away", owner email) is an agent job, declared, budgeted

@@ -1100,3 +1100,55 @@ safe, and summarizing dropped turns is optional (narrative continuity only).
 
 **Open decision:** pure trim vs. rolling summarization of dropped turns; and whether the `quality_budget`
 is one shared cap or per-model (tuned by observation).
+
+---
+
+## Participants — deferred grants and growth
+
+From [`plans/participants.md`](../plans/participants.md) (decision #36). Guest and collaborator are being
+built first. The rest waits, roughly in this order; observer and the agent level are deliberately last.
+
+- **A voice of its own**: per-participant TTS voice. Streaming adapters matter here
+  ([`investigations/voice-latency.md`](../investigations/voice-latency.md)).
+- **A group mode**: the agent hears every line and chimes in when it has something useful, instead of
+  only when addressed. It's appealing for a game master, but it needs the agent to reliably stay quiet
+  otherwise, which models are poor at. Gate it per agent (`session.group: true`), and measure how often it
+  wrongly answers or acts before making it a default anywhere.
+- **A world MCP session per participant**, so a collaborator grant isn't limited to the live agent's
+  tools.
+- **Other runtimes** (a scripted mind) passing the same participant tests, and a non-Claude CLI joining.
+- **Non-loopback participants**: per-participant tokens.
+- **The Director as a participant**: the agent runtime talking to the world only through this interface,
+  which would let the companion runtime move to its own private project.
+- **Vision from the headset**: an opt-in "show Claude this" frame from the headset's virtual layer. The
+  passthrough camera isn't exposed to the page.
+
+### Far back — not prioritised
+
+- **The observer level: body and sight.**
+  - A headless browser running the real client, logged in as the participant, is its body. It sends
+    `presence`, so people see it.
+  - Tools: `move(to=…)` (a point, an entity, a surface, "2 m forward"), `look_at(target)`,
+    `look(what="view")` returning an image (MCP image content), and `look(what="map")`, a cheap top-down
+    picture.
+  - The participant's own avatar is hidden from its own render.
+  - Risks to spike first: getting proper graphics rendering in a headless browser on macOS, and the
+    client's first-connection side effects (desktop guest spawn, space holding).
+  - Images cost about a thousand tokens each: on request only, modest size.
+  - The silent level itself: perceive without speaking.
+- **Avatars a participant designs.**
+  - Built from primitives, a library model, or later a rigged figure.
+  - Stored with the participant's user, never in a world.
+  - Rules:
+    - a size cap of about 1.5 m;
+    - it may not overlap a person's head;
+    - a name label it can't remove;
+    - anyone present may hide it, and the owner may reset it;
+    - the public-world publish rule;
+    - polygon and texture budgets.
+  - The default is a glowing orb with the name label.
+- **The agent level's growth.** The first cut (`External`, specs/agents.md §8.6) stays as built, a
+  debugging tool. Later:
+  - make it an explicit grant with two yeses (the agent's `llms` names `External`, and the owner grants
+    it), instead of `llm external` alone;
+  - give its turns their own events in the participant's inbox.

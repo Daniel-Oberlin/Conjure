@@ -194,6 +194,20 @@ The conversation is shared and attributed — other users by name, the agent by 
 (`builder: …`). Quiet by default; add `-v` for tool calls and library logs. (`conjure-cli` needs the
 agent server running + `ANTHROPIC_API_KEY`.)
 
+### Claude Code inhabiting Conjure
+
+Claude Code can *inhabit* an agent: hear what people in the room say, act on the world with the agent's
+tools, and answer through the room's voice. It comes as itself, Claude Code, not as a persona; another
+agent's prompt is only the rules of its room. Start the agent server with `CONJURE_EXTERNAL_MIND=1` and the
+`claude` agent (or say `llm external` to an agent that allows any LLM), open Claude Code in this repo
+(it picks up `.mcp.json`'s `conjure-mind` server) and run `/inhabit`. Loopback only. Design:
+[agents spec §8.6](./docs/specs/agents.md); where it's going: [participants plan](./docs/plans/participants.md).
+
+```bash
+CONJURE_EXTERNAL_MIND=1 conjure-agent --agent claude     # terminal 2, instead of plain conjure-agent
+claude                                                   # in this repo, then: /inhabit
+```
+
 ### The shell
 
 `conjure open shell` drops into a deterministic command plane — parsed, never sent to an LLM (or launch

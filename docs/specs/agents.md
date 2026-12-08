@@ -217,6 +217,9 @@ running interpreter, so the subprocess inherits the venv.
   read it either.
 - **`scratch`** — the agent-state demo: one tool (`query_world`), a seeded + schema-validated `quest`
   doc injected as `{quest}`.
+- **`claude`** — Claude Code itself in the room (§8.6): `llms: ["External"]`, the builder's grants and
+  context, and its own `prompt.md`, which opens with who it is (Claude Code, attached from a terminal, a
+  debugging probe as much as a builder) before a condensed copy of the builder's craft notes.
 
 ---
 
@@ -299,6 +302,9 @@ session's generated opening line (§7.5).
 `llms` therefore doubles as a **priority list**, and `default_llm` collapses to "put it first". A
 session's *remembered* LLM overrides all of this on load (§7.3).
 
+Two entries are gated by a setting rather than a key: `Local` (a model on this machine, `local_model`) and
+`External` (a model slot answered by a participant in another process, Claude Code, §8.6; `external_mind`).
+
 Only one LLM is active at a time, and it is **shared** — a switch by anyone affects everyone. Switching
 is the shell's job (`llm <name>`), never inferred from an utterance: the old `route_turn` inline
 handover has been removed from the director entirely.
@@ -376,7 +382,7 @@ list twice and get it wrong once.
 
 | Rule | |
 |---|---|
-| names | roster casual names (`Claude`, `Gemini`, `Chat`, `Grok`), comma-separated, case-insensitive. Vendor aliases are **not** accepted — one spelling per thing, and it matches what you type at the shell |
+| names | roster casual names (`Claude`, `Gemini`, `Chat`, `Grok`, `Local`, `External`), comma-separated, case-insensitive. Vendor aliases are **not** accepted — one spelling per thing, and it matches what you type at the shell |
 | `{=*}` | the **remainder**, not a positional branch: a named branch always wins, so `{=*}` may sit anywhere. Absent ⇒ unmatched LLMs get nothing |
 | empty branch | nothing between two markers is legal and emits nothing — the empty case needs no syntax of its own |
 | markers own their line | consumed whole, trailing newline included, so a dropped branch cannot weld two bullets together or leave a blank gap |
@@ -1244,6 +1250,55 @@ bypassed the gate entirely. Turns are serialized by the single floor, so one pro
 safe against interleaving. `set_caller` is exempt from the capability gate and is in no agent's
 allow-list.
 
+### 8.6 The agent level — Claude Code as an agent's model
+
+An agent's model is normally a vendor API behind the roster. **`External`** is one more roster entry whose
+thinking happens in *another process*: `ExternalLLM.run_turn` (`conjure/mind.py`) posts the turn to a
+**mailbox** and waits for whoever is listening — Claude Code, through the stdio MCP server
+`conjure.mind_mcp` — to act and answer. Switched on by `CONJURE_EXTERNAL_MIND=1` (gated like `Local`, last
+in the roster so it is never a default); then `llm external` hands any `["*"]` agent to it, and the bundled
+**`claude`** agent (`agents/claude/`: the builder's grants, `llms: ["External"]`, and a prompt of its own) starts on it.
+
+**It stays Claude Code.** The participant is not cast as the agent: the `claude` agent's prompt says it is
+Claude Code, and when it takes over another agent with `llm external`, the `/inhabit` skill and the MCP
+instructions treat that agent's prompt as the house rules for its room and tools, not as an identity.
+
+The seam is at the LLM on purpose: everything the agent is stays where it is. What the participant says goes
+through the Director's `emit` (so voice speaks it, tags and all); what it does goes through the Director's
+`execute` (the agent's tool gate, the repeat guard, `set_caller`, the turn's `actions` line); the single
+floor still holds. An agent whose `llms` doesn't name `External` (e.g. a companion with an explicit list)
+can't be taken over.
+
+**The protocol** — loopback-only HTTP on the agent server (it binds `0.0.0.0` for LAN clients; this is a
+remote control for the agent), 404 while the switch is off:
+
+| Route | `mind_mcp` tool | Meaning |
+|---|---|---|
+| `GET /mind/listen?timeout=` | `listen(timeout_s)` | long-poll (≤ 120 s) for the next event: `turn {turn, speaker, text}`, `aside {turn, text, system}` (a greeting or summary — answer, don't act), `interrupted`/`expired {turn}`, or `idle` |
+| `POST /mind/act {name, args, turn?}` | `act(tool, args)` | run one of the agent's tools; returns its result text |
+| `POST /mind/say {text, final, turn?}` | `say(text, done)` | speak; `final` closes the turn (the reply), otherwise a line mid-turn (`assistant_delta`) |
+| `GET /mind/look?what=` | `look(what)` | perceive: agent, mind, session, world, owner, who's present, the open turn, the last 12 transcript entries, tool names; `scene` (default) adds the live `{context}`, `prompt` the full system prompt, `tools` every schema, `all` everything |
+
+**Turns.** A turn is posted only if something listened within the last 90 s (`ATTACHED_S`); otherwise
+`run_turn` answers at once with a plain "the external mind isn't connected", so nobody is left talking to an
+empty line. An open turn waits up to `TURN_TIMEOUT_S` (600 s) for its final `say`, then expires with a
+spoken line. Barge-in cancels it (`interrupted` event). `act`/`say` carry the turn id `listen` reported;
+a stale id is **refused (409), never spoken unprompted**. With no tools offered (greeting, rolling-summary
+fold) the event is an `aside` carrying the system prompt.
+
+**Initiative.** With no turn open, `act` and `say` are the participant acting on its own — allowed only
+while `External` is the active model and nobody holds the floor (409 otherwise), run under `floor_lock`, as the
+session owner (`Director.act_unprompted` / `say_unprompted`). Unprompted acts accumulate and land as the
+`actions` of the next unprompted line, which is a transcript turn of its own (persisted, broadcast as
+`assistant_final`).
+
+**Attaching Claude Code.** The repo's `.mcp.json` declares `conjure-mind` (`.venv/bin/python -m
+conjure.mind_mcp`, `CONJURE_AGENT_URL` honoured); the server's MCP `instructions` describe the loop, and the
+`/inhabit` skill (`.claude/skills/inhabit/`) runs it. This is the **agent level**, the deepest grant of the
+participant design (decision #36). Code names still say "mind" (`conjure/mind.py`, `/mind/*`, `look`'s
+`mind` key, `CONJURE_EXTERNAL_MIND`); they become participant names in step 1 of the plan. Next, Claude Code joins as a participant in its own right, hearing the
+room and asking the agent, with direct tools as a grant (`docs/plans/participants.md`).
+
 ---
 
 ## 9. The one shared reality
@@ -1576,6 +1631,7 @@ with no ordering dance.
 |---|---|
 | `GET /health` | `{ok, turn_active, connections}` |
 | `ws /ws?user=&client=&backlog=&shell=` | the one client connection |
+| `GET /mind/listen` · `GET /mind/look` · `POST /mind/act` · `POST /mind/say` | the outside mind (§8.6) — loopback only, 404 unless `CONJURE_EXTERNAL_MIND=1` |
 
 ### Environment injected into an MCP server
 
