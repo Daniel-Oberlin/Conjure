@@ -6648,7 +6648,10 @@ async def ws(websocket: WebSocket) -> None:
                     _stand(user, msg["floor"])                   # the floor they are over (they cannot know
                 elif "floor" in msg:                             # the room id; the room record does)
                     _stand(user, None)                           # null = over no floor it knows
-                await _broadcast_others(websocket, {"type": "presence", "user": user, "pose": pose})
+                out = {"type": "presence", "user": user, "pose": pose}
+                if msg.get("avatar") == "orb":                   # a participant's body (client/conjure-body.js)
+                    out["avatar"] = "orb"                        # draws as an orb, not a person
+                await _broadcast_others(websocket, out)
     except WebSocketDisconnect:
         pass
     finally:

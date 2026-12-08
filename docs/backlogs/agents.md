@@ -1125,17 +1125,11 @@ built first. The rest waits, roughly in this order; observer and the agent level
 
 ### Far back — not prioritised
 
-- **The observer level: body and sight.**
-  - A headless browser running the real client, logged in as the participant, is its body. It sends
-    `presence`, so people see it.
-  - Tools: `move(to=…)` (a point, an entity, a surface, "2 m forward"), `look_at(target)`,
-    `look(what="view")` returning an image (MCP image content), and `look(what="map")`, a cheap top-down
-    picture.
-  - The participant's own avatar is hidden from its own render.
-  - Risks to spike first: getting proper graphics rendering in a headless browser on macOS, and the
-    client's first-connection side effects (desktop guest spawn, space holding).
-  - Images cost about a thousand tokens each: on request only, modest size.
-  - The silent level itself: perceive without speaking.
+- **The observer level** as a grant: perceive without speaking. Its body and sight (the headless client,
+  the orb, `move`, `look_at`, `look` view and map) were pulled forward and built 2026-12-08
+  (specs/agents.md §8.7). Still open there: `move` onto a surface by number, a view from a person's eyes
+  ("what does Daniel see"), and the client's first-connection side effects for a body in a space someone
+  is holding.
 - **Avatars a participant designs.**
   - Built from primitives, a library model, or later a rigged figure.
   - Stored with the participant's user, never in a world.

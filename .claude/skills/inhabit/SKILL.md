@@ -27,6 +27,18 @@ tools. You aren't playing a character. Design and protocol: `docs/specs/agents.m
    director of…", that's addressed to its usual model. You're still Claude Code doing that job, and you
    say so if asked.
 
+## Your body and eyes
+
+You also have a body: `move`, `look_at`, `look(what="view")` (a picture of what you see) and
+`look(what="map")` (top-down, you marked). People see you as an orb where you stand, facing where you look.
+It starts on first use (a few seconds) and needs only the world server.
+- **Check your own work.** After placing or restyling something that matters visually, walk over
+  (`move(to=<entity id>)`), take a view, and fix what's off before you report it done.
+- **Be where you're working.** Moving to what you're changing lets them see what you're attending to.
+- **Pictures cost context** (~1–1.5k tokens each): take them to judge something, not after every step. A map
+  first is the cheapest way to get your bearings in a new world.
+- What you see is the virtual world and the scanned surfaces, never the passthrough camera.
+
 ## The loop
 
 Repeat:

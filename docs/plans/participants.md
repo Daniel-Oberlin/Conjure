@@ -1,7 +1,9 @@
 # Plan — inhabiting Conjure: a world anyone can join as themselves
 
-**Status:** a first cut of the agent level built 2026-11-27. Guest and collaborator are next;
-observer, the agent level's growth and the rest are in the backlog. · **Opened:** 2026-11-27 · **Blocked on:** nothing.
+**Status:** a first cut of the agent level built 2026-11-27. **Body and sight** (the observer level's
+body: a headless client, the orb, `move`/`look_at`/`look` view and map) pulled forward and built 2026-12-08
+for decorating ([`specs/agents.md`](../specs/agents.md) §8.7). Guest and collaborator are next; the silent
+observer grant, the agent level's growth and the rest are in the backlog. · **Opened:** 2026-11-27 · **Blocked on:** nothing.
 
 **This file is temporary.** Finished steps go to [`specs/agents.md`](../specs/agents.md) (§8.6 already
 holds the agent level). Deferred ones are in [`backlogs/agents.md`](../backlogs/agents.md) under "Participants".
@@ -214,8 +216,8 @@ In [`backlogs/agents.md`](../backlogs/agents.md) under "Participants", roughly i
 - **The Director itself as a participant**, which would move the companion runtime out of this repo.
 - **Vision from the headset** as an opt-in "show Claude this".
 - **Far back, not prioritised:**
-  - **the observer level**, and with it the body and sight (a headless real client as the participant's
-    body, `move`, `look_at`, view images, the map, the orb avatar);
+  - **the observer level** as a grant of its own (perceive without speaking). Its body and sight were
+    pulled forward and are built (specs/agents.md §8.7);
   - **avatars a participant designs**;
   - **the agent level's growth**: an explicit grant with the two yeses, and its own events. The first cut
     stays as built, a debugging tool.

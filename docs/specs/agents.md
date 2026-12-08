@@ -1301,6 +1301,40 @@ room and asking the agent, with direct tools as a grant (`docs/plans/participant
 
 ---
 
+### 8.7 A participant's body and sight
+
+A participant can have a **body**: the real client running in a headless browser on this machine, logged in
+as the participant (`/?user=claude&body=1`). `conjure/body.py` launches it (Chrome or Chromium, `--headless=new`;
+on a Mac it gets the GPU through ANGLE/Metal) and drives it over the DevTools protocol; `client/conjure-body.js`
+(inert without `?body=1`) takes the camera from the mouse and keyboard and exposes `ConjureBody.place / lookAt
+/ pose / target / view / map`. Because it *is* the client, it sees what a headset draws: same entities,
+models, textures, skies and modules. There is no second renderer to drift.
+
+- **Presence.** The client's own ~10 Hz presence tick reports the body's camera with `avatar: "orb"`. The
+  world server relays that one value (nothing else a client puts there) and other clients draw an **orb**
+  (`setOrb` in `conjure-client.js`): a glowing sphere at eye height, a short beam the way it looks (yaw and
+  pitch), and its name above it. Not a person's sphere-on-box: it has no body on the floor. The relay goes to
+  the *others* only, so the body never sees its own orb.
+- **Tools** (`conjure.mind_mcp`, beside `listen/say/act/look`):
+  - `move(x, z, height_m, to=<entity>, distance_m, forward_m, right_m, turn_deg)`: to a spot; to stand
+    `distance_m` off an entity (on its near side, facing it); or relative to where it faces.
+  - `look_at(x, y, z | to=<entity> | yaw, pitch)`.
+  - `look(what="view", fov)`: a 1024×768 JPEG of what the eyes see, returned as MCP image content.
+  - `look(what="map")`: a top-down orthographic JPEG of the world (ceilings and the default 20 m stage left
+    out), the body marked by a pink ring and arrow, -z up.
+  - `leave()`: closes the browser; the orb disappears.
+- **Frame.** On a desktop viewer `#world-root` is identity, so the body's pose is in the shared frame the
+  world tools use (metres, +y up, -z the default forward); yaw 0 faces -z.
+- **Lifetime.** Started on first use, one per MCP-server process, killed with it. It needs only the world
+  server (`CONJURE_WORLD_URL`, default `http://localhost:8080`), not `CONJURE_EXTERNAL_MIND`, so a
+  participant can look around without the agent level. A world-server restart is survived (the client's
+  socket reconnects every 2 s); client JS changes need `leave()` and a fresh body.
+- **Privacy.** The body is an ordinary client: a private session the participant doesn't own evicts it like
+  any guest.
+- **Cost.** The idle page renders at 480×360 (the A-Frame loop never stops); pictures render at their own
+  size on demand. A picture is ~1–1.5k tokens of context, so take them to judge something, not every step.
+- **Env.** `CONJURE_PARTICIPANT` (default `claude`), `CONJURE_BODY_CHROME` (the browser binary).
+
 ## 9. The one shared reality
 
 > There is exactly one active `(space, world)`, and `agent = visitor or agent_of(world.scope)` (§8.4a). No per-user worlds,

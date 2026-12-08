@@ -203,6 +203,11 @@ agent's prompt is only the rules of its room. Start the agent server with `CONJU
 (it picks up `.mcp.json`'s `conjure-mind` server) and run `/inhabit`. Loopback only. Design:
 [agents spec §8.6](./docs/specs/agents.md); where it's going: [participants plan](./docs/plans/participants.md).
 
+It also has a **body**: a headless copy of the client logged in as `claude` (Chrome or Chromium needed),
+which you see in the room as a glowing orb with its name. It can walk (`move`), turn (`look_at`) and take a
+picture of what it sees (`look(what="view")`) or a top-down map, so it can check its own work without
+your headset. That part needs only the world server. Design: [agents spec §8.7](./docs/specs/agents.md).
+
 ```bash
 CONJURE_EXTERNAL_MIND=1 conjure-agent --agent claude     # terminal 2, instead of plain conjure-agent
 claude                                                   # in this repo, then: /inhabit
