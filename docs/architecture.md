@@ -128,7 +128,7 @@ The processes behind the boxes, and what each needs to come up:
 | Agent server — `python -m conjure.agent_server` | 8770 | an agent def + its LLM keys; spawns `conjure.mcp_server` over stdio | the world server, for turns |
 | Voice — `python -m conjure.voice` | — (`--serve`: 8771) | the agent server | a mic, or headsets through the relay |
 | CLI — `python -m conjure.cli` | — | the agent server | — |
-| Tunnel — `scripts/tunnel.sh` | — | — | only off-LAN ([running.md](./running.md)) |
+| Tailscale serve — `scripts/serve.sh` (cloudflared `scripts/tunnel.sh` as fallback) | — | — | only wireless ([running.md](./running.md)) |
 
 The two servers are deliberately separate and **order-independent**: the world server boots standalone
 from disk and renders to headsets with no agent server present (walk your world with no AI), and the

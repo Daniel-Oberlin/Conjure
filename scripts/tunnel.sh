@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# FALLBACK ONLY — the default is Tailscale (scripts/serve.sh; docs/running.md Part 4). Use this when the
+# headset isn't on the tailnet. Measured 2026-12-16: ~93 ms round trip through Cloudflare vs ~12 ms over
+# the tailnet on the LAN, and that day the quick tunnels came up without DNS at all.
+#
 # Run a cloudflared quick tunnel to the world server and publish its URL so the server's /tunnel
 # endpoint can redirect to it. Then on the Quest you type ONE fixed address —
 #   http://<this-machine-ip>:<port>/tunnel

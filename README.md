@@ -290,10 +290,10 @@ Unfinished work and known problems: [docs/backlogs/agents.md](./docs/backlogs/ag
 
 - **USB (quickest):** `adb reverse tcp:8080 tcp:8080`, then open `http://localhost:8080` in the
   Quest browser and enter VR. Full step-by-step: [docs/running.md §3](./docs/running.md).
-- **Wireless (HTTPS):** [docs/running.md §4](./docs/running.md) — cloudflared (fastest), Caddy
-  + Let's Encrypt, or Tailscale. Tip: `./scripts/tunnel.sh` runs cloudflared and lets you open a
-  fixed `http://<mac-ip>:8080/tunnel` on the Quest that redirects to the current tunnel URL
-  (`/spike` likewise, to the audio measurement page).
+- **Wireless (HTTPS):** [docs/running.md §4](./docs/running.md) — **Tailscale** by default: with the
+  Quest on your tailnet, `./scripts/serve.sh` publishes the server at a fixed
+  `https://<mac>.<tailnet>.ts.net/` (direct on the LAN, ~12 ms round trip). Fallbacks: cloudflared
+  (`./scripts/tunnel.sh` + the `/tunnel` redirect, ~93 ms), Caddy + Let's Encrypt, or self-signed.
 
 ## Layout
 
@@ -306,7 +306,7 @@ agents/     bundled agent defs (builder/: agent.json + prompt.md) + servers.json
             user-authored agents in ~/.config/conjure/agents/ shadow these (docs/specs/config.md)
 client/     A-Frame WebXR client + live patch applier
 examples/   starter world + hand-authored example patches
-scripts/    setup.sh, tunnel.sh (cloudflared + /tunnel redirect), send_patch.py,
+scripts/    setup.sh, serve.sh (Tailscale serve), tunnel.sh (cloudflared fallback), send_patch.py,
             send_space.py (synthetic space), mcp_smoke.py, mic_check.py, vad_check.py,
             blend_to_glb.py + pose_test.py (figure conversion / render a pose),
             pose_eval.py (does the pose tool description still steer the director?),

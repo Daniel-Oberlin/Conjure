@@ -1756,7 +1756,8 @@ async def server_time() -> dict:
 @app.get("/tunnel")
 @app.get("/tunnel/{user}")
 async def tunnel(request: Request, user: str = DEFAULT_USER) -> RedirectResponse:
-    """Redirect to the current cloudflared tunnel URL (written by scripts/tunnel.sh). Lets you type a
+    """FALLBACK ONLY — the headset normally opens the fixed tailnet address (scripts/serve.sh,
+    docs/running.md Part 4 Option A) and never comes here. Redirect to the current cloudflared tunnel URL (written by scripts/tunnel.sh). Lets you type a
     short, fixed LAN address (http://<this-machine>:<port>/tunnel) on the Quest instead of the long
     random trycloudflare URL that changes every session. `/tunnel/<user>` logs that user in for the web
     session by carrying it through as `?user=<user>` (the headset client reads it).
@@ -1782,7 +1783,8 @@ async def spike(request: Request) -> RedirectResponse:
 def _tunnel_redirect(request: Request, user: str, path: str = "") -> RedirectResponse:
     url = TUNNEL_FILE.read_text().strip() if TUNNEL_FILE.exists() else ""
     if not url:
-        raise HTTPException(status_code=404, detail="No tunnel running — start one with scripts/tunnel.sh")
+        raise HTTPException(status_code=404, detail="No cloudflared tunnel running — open the tailnet address "
+                            "(scripts/serve.sh) instead, or start the fallback with scripts/tunnel.sh")
     parts = urlsplit(url)
     params = dict(parse_qsl(parts.query, keep_blank_values=True))
     params.update({k: v for k, v in request.query_params.items()})
