@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from typing import Awaitable, Callable, Optional, Protocol
 
 from .actions import render as render_actions
+from .mind import ExternalLLM
 from .config import Settings
 
 
@@ -754,6 +755,9 @@ ROSTER: list[RosterEntry] = [
     # No key field exists for a local server, so the MODEL NAME gates the row: set `local_model` and
     # "Local" joins the roster, addressable like any other ("llm local").
     RosterEntry("Local", "local", "local_model", LocalLLM, "local_model", None, None, ()),
+    # A mind in another process (conjure/mind.py) — Claude Code, attached through `conjure.mind_mcp`.
+    # Gated on `external_mind`, a switch rather than a key; LAST, so it is never anyone's default.
+    RosterEntry("External", "external", "external_mind", ExternalLLM, "external_mind", None, None, ()),
 ]
 
 

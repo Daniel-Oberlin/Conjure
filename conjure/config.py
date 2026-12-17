@@ -519,6 +519,9 @@ class Settings:
     # there is no key to gate on. The URL suits Ollama; LM Studio is :1234/v1, mlx_lm.server :8080/v1.
     local_model: str = ""
     local_llm_url: str = "http://localhost:11434/v1"
+    # An agent's mind running OUTSIDE this process — Claude Code via `conjure.mind_mcp` (conjure/mind.py,
+    # docs/specs/agents.md §8.6). Off by default: on, it adds `External` to the roster, gated like `Local`.
+    external_mind: bool = False
     prompt_cache: bool = True
     tool_search: bool = False
     tool_search_kind: str = "regex"
@@ -625,6 +628,7 @@ def get_settings() -> Settings:
         llm_model=os.environ.get("CONJURE_LLM_MODEL", "claude-sonnet-4-6"),
         local_model=os.environ.get("CONJURE_LOCAL_MODEL", ""),
         local_llm_url=os.environ.get("CONJURE_LOCAL_LLM_URL", "http://localhost:11434/v1"),
+        external_mind=os.environ.get("CONJURE_EXTERNAL_MIND", "").strip().lower() in ("1", "true", "yes", "on"),
         prompt_cache=os.environ.get("CONJURE_PROMPT_CACHE", "1").strip().lower()
                      not in ("0", "false", "no", "off"),
         tool_search=os.environ.get("CONJURE_TOOL_SEARCH", "").strip().lower() in ("1", "true", "yes", "on"),

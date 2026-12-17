@@ -429,15 +429,54 @@ WebSocket to `wss://`** when the page is HTTPS, so nothing in the app changes.
 
 ```
 Quest browser ──HTTPS──▶  TLS reverse proxy  ──HTTP──▶  python -m conjure  (:8080)
-              (wss://)     (cloudflared / Caddy / Tailscale / mkcert)
+              (wss://)     (Tailscale / cloudflared / Caddy / mkcert)
 ```
 
 Pick by what you have — a domain? want it private? offline? Start the server first.
 
-## Option A — Cloudflare quick tunnel (no domain, ~2 min) ⭐ start here
+## Option A — Tailscale (private, fixed address, fastest) ⭐ start here
 
-Best for getting untethered *right now* and for demos. Public ephemeral URL, routed through Cloudflare
-(slight latency), no certs, no domain, no router config.
+The default since 2026-12-16. Valid HTTPS with no domain and nothing public: Tailscale gives the Mac a
+MagicDNS name with a trusted certificate, and the Quest reaches it over the tailnet. On the same Wi-Fi the
+two talk **directly**, so it is also the fastest option: measured from the client's clock syncs, a median
+**12 ms** round trip, against **93 ms** through a Cloudflare quick tunnel (which routes every message out
+to a Cloudflare edge and back). Off your LAN it still works, relayed through Tailscale's servers.
+
+One-time setup:
+
+1. **Mac:** install Tailscale (the app, or `brew install tailscale`), `tailscale up`, sign in.
+2. **Tailnet:** in the admin console, DNS → enable **MagicDNS** and **HTTPS certificates**.
+3. **Quest:** install the Tailscale Android app. It isn't in the Horizon Store; sideload the APK from
+   `pkgs.tailscale.com/stable/` with `adb install` (Developer Mode on). Open it, sign into the same tailnet
+   and accept the VPN prompt. After that it runs in the background; reopen it only after a reboot if the
+   address stops resolving.
+
+Then publish the server:
+
+```bash
+./scripts/serve.sh           # `tailscale serve --bg --https=443 8080`, idempotent; prints the address
+```
+
+and open the address it prints, `https://<mac>.<tailnet>.ts.net/?user=<name>`, on the Quest. It never
+changes, so bookmark it (or put it on a link page). The serve persists inside tailscaled, across reboots,
+until `tailscale serve --https=443 off`; the mprocs `tailscale-serve` pane just re-checks it.
+
+- **Each project its own port.** Conjure owns `:443` on the tailnet name. Sibling projects serve on their
+  own https ports (PhotoGlide `:8090`, playcanvas-unpack `:8088`, splat-lab `:5180`), so they can all run
+  at once and the browser keeps their storage and permissions (mic, spatial data) apart. On a private
+  tailnet any https port works; the 443/8443/10000 limit is Funnel's, not Serve's.
+- **A new address is a new site.** The Quest browser grants microphone and spatial-data permissions per
+  origin, so the first visit asks again even if the trycloudflare address had them.
+- **Same-port gotcha.** If a serve's https port equals the local port (`:5180 → 5180`), tailscaled holds
+  `0.0.0.0:<port>` and a server binding the wildcard address fails with "address already in use"; bind
+  `127.0.0.1` instead. Conjure doesn't hit this (`:443 → 8080`).
+
+## Option B — Cloudflare quick tunnel (fallback: a headset not on the tailnet)
+
+The fallback for a headset that isn't on your tailnet, or a demo on someone else's. Public ephemeral
+URL routed through Cloudflare (~93 ms round trip on the LAN, measured, against ~12 ms for Option A), no
+certs, no domain, no router config. Quick tunnels also fail outright at times: on 2026-12-16 three in a
+row registered but never got DNS. In mprocs it's the `cloudflare-tunnel` pane, which no longer autostarts.
 
 ```bash
 brew install cloudflared
@@ -473,7 +512,7 @@ cloudflared is usually a broken IPv6 path to Cloudflare, not a Conjure problem.
 - ⚠️ The URL is **public** while running and **changes every run**. Fine for solo testing; for a stable,
   access-controlled URL you want a *named* tunnel + Cloudflare Access.
 
-## Option B — Caddy + Let's Encrypt (you own a domain)
+## Option C — Caddy + Let's Encrypt (you own a domain)
 
 The best permanent home setup: wireless on your LAN, low latency, private, trusted auto-renewing cert.
 Needs a domain and a DNS provider with an API. Uses the **DNS-01 challenge**, so it works for a LAN IP
@@ -501,21 +540,6 @@ with **no inbound ports opened**.
 
 On the Quest, open `https://conjure.example.com` — it resolves to your Mac on the LAN, the cert is
 trusted automatically (real CA → **zero per-headset setup**), and WebXR works.
-
-## Option C — Tailscale (private mesh, no domain, works remotely)
-
-Valid HTTPS with no domain and no public exposure. The catch: Tailscale has to run on the Quest.
-
-1. **Mac:** `brew install tailscale` (or the app), `tailscale up`, sign in.
-2. **Quest:** sideload the Tailscale Android APK (`adb install` or SideQuest), sign into the same tailnet.
-3. **Serve over the tailnet** — Tailscale provisions a trusted cert for your MagicDNS name:
-   ```bash
-   tailscale serve --bg 8080
-   ```
-   Open the printed `https://<machine>.<tailnet>.ts.net` in the Quest browser.
-
-Because it's a mesh this also works with the Quest **off your LAN**, which aligns with the
-remote-multiplayer direction in [vision.md §12](./vision.md).
 
 ## Option D — Fully offline: self-signed + trust it on the Quest
 

@@ -1932,6 +1932,20 @@ def test_presence_relayed_to_others_and_leave_on_disconnect(srv, client):
         assert leave["type"] == "presence_leave" and leave["user"] == "bob"
 
 
+def test_presence_relays_a_participant_body_as_an_orb_only(srv, client):
+    """A participant's body (client/conjure-body.js) tags its presence `avatar: "orb"`; the relay passes
+    that one value on and nothing else a client might put there."""
+    with client.websocket_connect("/ws?user=daniel") as ws1:
+        ws1.receive_json()
+        with client.websocket_connect("/ws?user=claude") as ws2:
+            ws2.receive_json()
+            ws2.send_json({"type": "presence", "pose": {"p": [0, 1.6, 0], "q": [0, 0, 0, 1]}, "avatar": "orb"})
+            m = ws1.receive_json()
+            assert m["user"] == "claude" and m["avatar"] == "orb"
+            ws2.send_json({"type": "presence", "pose": {"p": [0, 1.6, 0], "q": [0, 0, 0, 1]}, "avatar": "dragon"})
+            assert "avatar" not in ws1.receive_json()
+
+
 def test_gaze_from_pose_derives_forward():
     from conjure.server import _gaze_from_pose
     # identity orientation → looking down -Z from the origin

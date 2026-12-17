@@ -31,12 +31,14 @@ import json
 from contextlib import asynccontextmanager
 from typing import Optional
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse
 
 from . import clock
 from .config import DEFAULT_USER, USERS_DIR, VOID, Settings
 from .director import Busy
 from .llm import Turn
+from .mind import MAILBOX
 from .shell import Shell, default_cwd, spoken_command
 from .speech import for_speech, strip_tags
 from .world import MIGRATED_SID, ScopedStateStore, SessionRepository
@@ -715,6 +717,108 @@ async def _handle_turn(app: FastAPI, conn: Conn, text: str) -> None:
         await conn.send({"type": "turn_done"})           # the client's prompt gate — always fires
 
 
+# --------------------------------------------------------------------------- an outside mind (§8.6)
+#
+# The `/mind/*` routes are the far end of `conjure/mind.py`: an agent whose active LLM is `External` is
+# thought for by a process outside this one (Claude Code, via `conjure.mind_mcp`). Inside a turn, `act`
+# and `say` go to the open turn — the Director's own tool gate and `emit`, so voice, transcript and
+# `actions` work unchanged. Outside one, the mind is acting on its own initiative: allowed only while it
+# IS the active mind and nobody holds the floor, and each unprompted line is a turn of its own.
+# Loopback only — the server binds 0.0.0.0 for LAN clients, and this is a remote control for the agent.
+
+def _mind_owner(app: FastAPI) -> str:
+    return (app.state.live or {}).get("owner") or app.state.user
+
+
+def _mind_free(app: FastAPI) -> Optional[str]:
+    """Why the mind may NOT act unprompted right now, or None if it may."""
+    d = app.state.shell.director if app.state.shell else None
+    if d is None:
+        return "no agent is running"
+    if d.active != "External":
+        return f"the agent's mind is {d.active}, not External — say 'llm external' first"
+    if app.state.turn_active:
+        return "someone else holds the floor"
+    return None
+
+
+async def _mind_act(app: FastAPI, body: dict) -> tuple[int, dict]:
+    name, args, turn = body.get("name") or "", body.get("args") or {}, body.get("turn")
+    box = app.state.mailbox
+    if box.in_turn(turn):
+        return 200, {"result": await box.act(name, args, turn)}
+    if turn is not None:
+        return 409, {"error": f"turn {turn} is over (answered, interrupted or expired)"}
+    why = _mind_free(app)
+    if why:
+        return 409, {"error": why}
+    d = app.state.shell.director
+
+    async def on_tool(n, a):
+        await _conv_broadcast(app, {"type": "tool_call", "name": n, "args": a})
+    async with app.state.floor_lock:
+        result = await d.act_unprompted(name, args, speaker=_mind_owner(app), on_tool=on_tool)
+    await _broadcast_context(app)
+    return 200, {"result": result}
+
+
+async def _mind_say(app: FastAPI, body: dict) -> tuple[int, dict]:
+    text, turn, final = (body.get("text") or "").strip(), body.get("turn"), body.get("final", True)
+    box = app.state.mailbox
+    if box.in_turn(turn):
+        await box.say(text, final=bool(final), turn=turn)
+        return 200, {"ok": True, "turn": "closed" if final else "open"}
+    if turn is not None:
+        return 409, {"error": f"turn {turn} is over (answered, interrupted or expired)"}
+    why = _mind_free(app)
+    if why:
+        return 409, {"error": why}
+    if not text:
+        return 400, {"error": "nothing to say"}
+    d = app.state.shell.director
+    async with app.state.floor_lock:
+        t = d.say_unprompted(text)
+        cur = _current_session(app)
+        if cur is not None:
+            app.state.sessions.append_transcript(cur[0], cur[1], _entry(t), _visitor(app))
+    await _conv_broadcast(app, {"type": "assistant_final", "text": t.text, "llm": d.active})
+    return 200, {"ok": True, "turn": "unprompted"}
+
+
+async def _mind_look(app: FastAPI, what: str = "scene") -> dict:
+    """What the mind can perceive: always who/where and the tail of the conversation; `scene` adds the live
+    context the agent's prompt would carry, `prompt` the whole system prompt, `tools` every tool schema."""
+    d = app.state.shell.director if app.state.shell else None
+    if d is None:
+        return {"error": "no agent is running"}
+    live = app.state.live or {}
+    out: dict = {
+        "agent": getattr(d.agent, "name", None), "mind": d.active, "session": live.get("session"),
+        "world": live.get("world"), "owner": live.get("owner"),
+        "present": sorted({c.user for c in app.state.hub.conns if not c.in_shell}),
+        "open_turn": app.state.mailbox.pending.id if app.state.mailbox.pending else None,
+        "recent": [{k: v for k, v in _entry(t).items() if k in ("role", "by", "text", "actions", "ts")}
+                   for t in d.transcript[-12:]],
+        "tools": [t.name for t in d._tools],
+    }
+    if what in ("scene", "all"):
+        try:
+            out["scene"] = await d._fetch_context()
+        except Exception as exc:  # noqa: BLE001 — perception is best-effort
+            out["scene"] = f"(context unavailable: {exc})"
+    if what in ("prompt", "all"):
+        out["prompt"] = await d._system()
+    if what in ("tools", "all"):
+        out["tools"] = [{"name": t.name, "description": t.description, "input_schema": t.input_schema}
+                        for t in d._tools]
+    return out
+
+
+def _loopback(request: Request) -> bool:
+    host = request.client.host if request.client else ""
+    return host in ("127.0.0.1", "::1", "localhost", "testclient")   # `testclient`: Starlette's TestClient
+
+
 # --------------------------------------------------------------------------- world-state follow (C2)
 
 def _agent_change_notice(state: dict) -> str:
@@ -905,6 +1009,7 @@ def build_app(settings: Settings, *, agent: Optional[str] = None, user: str = DE
         app.state.resuming = False                       # a welcome-back is being spoken (`_maybe_resume`)
         app.state.folding = False                        # a rolling-summary fold is in flight (`_maybe_fold`)
         app.state.floor_lock = asyncio.Lock()            # serializes turns against a follower re-bind (C2)
+        app.state.mailbox = MAILBOX                      # the outside mind's line in (§8.6, conjure/mind.py)
         app.state.expect_agent = None                    # an agent switch THIS server asked for → don't
         #                                                  announce it twice (see _reconcile_state)
         app.state.stop_follow = asyncio.Event()
@@ -936,6 +1041,36 @@ def build_app(settings: Settings, *, agent: Optional[str] = None, user: str = DE
     @app.get("/health")
     async def health() -> dict:
         return {"ok": True, "turn_active": app.state.turn_active, "connections": app.state.hub.n}
+
+    # ---- the outside mind (§8.6; conjure/mind.py, conjure/mind_mcp.py)
+    def _guard(request: Request):
+        if not _loopback(request):
+            return JSONResponse({"error": "the mind routes answer loopback only"}, status_code=403)
+        if not getattr(app.state.settings, "external_mind", False):
+            return JSONResponse({"error": "external_mind is off (CONJURE_EXTERNAL_MIND=1)"}, status_code=404)
+        return None
+
+    @app.get("/mind/listen")
+    async def mind_listen(request: Request, timeout: float = 25.0):
+        return _guard(request) or await app.state.mailbox.listen(max(0.0, min(timeout, 120.0)))
+
+    @app.get("/mind/look")
+    async def mind_look(request: Request, what: str = "scene"):
+        return _guard(request) or await _mind_look(app, what)
+
+    @app.post("/mind/act")
+    async def mind_act(request: Request):
+        if (g := _guard(request)) is not None:
+            return g
+        code, body = await _mind_act(app, await request.json())
+        return JSONResponse(body, status_code=code)
+
+    @app.post("/mind/say")
+    async def mind_say(request: Request):
+        if (g := _guard(request)) is not None:
+            return g
+        code, body = await _mind_say(app, await request.json())
+        return JSONResponse(body, status_code=code)
 
     @app.websocket("/ws")
     async def ws(websocket: WebSocket) -> None:

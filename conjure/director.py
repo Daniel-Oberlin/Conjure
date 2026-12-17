@@ -252,6 +252,7 @@ class Director:
         # covers. Loaded from the session's summary.json by the agent server; advanced by `fold`.
         self.summary: str = ""
         self.summary_upto: int = 0
+        self._unprompted: list[tuple[str, dict, str]] = []   # an outside mind's acts since it last spoke (§8.6)
 
     def context_stats(self) -> dict:
         """What the model is being sent, for a front-end to display: how many transcript turns exist vs
@@ -363,7 +364,7 @@ class Director:
         if not roster:
             raise RuntimeError(
                 f"No LLMs available for agent {agent!r} — set ANTHROPIC_API_KEY and/or GOOGLE_API_KEY "
-                f"in .env (the agent allows: {agentdef.llms}).")
+                f"in .env, or CONJURE_EXTERNAL_MIND=1 for an outside mind (the agent allows: {agentdef.llms}).")
         active = _pick_active(agentdef, roster, default_active)
 
         refs = [r for r in agentdef.servers if r.server in registry]
@@ -635,6 +636,31 @@ class Director:
             return final
         finally:
             self._busy = False
+
+    # ---- an outside mind's own initiative (docs/specs/agents.md §8.6) --------------------------------
+    #
+    # A vendor LLM only ever acts inside a turn someone started. An outside mind (conjure/mind.py) can
+    # also act and speak unprompted — look around, build while he's quiet, say something first. Those
+    # calls arrive with no `_handle` around them, so these two do the parts of `_handle` that still
+    # apply: the agent's tool gate, the acting identity, the log, and — when it speaks — one assistant
+    # turn carrying everything it did since it last spoke, so the transcript's `actions` stay honest.
+    # The CALLER holds the floor (agent_server's floor_lock); nothing here touches `_busy`.
+
+    async def act_unprompted(self, name: str, args: dict, *, speaker: str,
+                             on_tool: Optional[OnTool] = None) -> str:
+        if self._identity_aware:
+            await self._set_caller(speaker)
+        who = f"{getattr(self.agent, 'name', 'agent')}.{self.active.lower()}"
+        result = await self._execute_tool(name, args or {}, on_tool, who)
+        self._unprompted.append((name, args or {}, result))
+        return result
+
+    def say_unprompted(self, text: str) -> Turn:
+        turn = Turn("assistant", actions_mod.strip_markers(text).strip(), ts=clock.stamp(),
+                    actions=actions_mod.summarize(self._unprompted))
+        self._unprompted = []
+        self.transcript.append(turn)
+        return turn
 
     async def _set_caller(self, speaker: str) -> None:
         """Tell the MCP server which user THIS turn's tool calls act as — the speaker — so the world server

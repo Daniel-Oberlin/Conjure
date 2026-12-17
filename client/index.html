@@ -79,6 +79,9 @@
     <!-- The headset's ears and mouth: mic → /audio → voice server → reply audio (docs/specs/voice.md §11).
          Inert when CONJURE_VOICE_ACTIVATION=off; needs conjure-pointers.js for push-to-talk. -->
     <script src="/static/voice-link.js"></script>
+    <!-- A participant's body (?body=1, opened headless by conjure/body.py): its eyes and its orb. Inert
+         otherwise. Before conjure-client.js, which reads window.ConjureBody. -->
+    <script src="/static/conjure-body.js"></script>
     <script src="/static/conjure-client.js"></script>
   </body>
 </html>

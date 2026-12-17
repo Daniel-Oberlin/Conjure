@@ -1100,3 +1100,72 @@ safe, and summarizing dropped turns is optional (narrative continuity only).
 
 **Open decision:** pure trim vs. rolling summarization of dropped turns; and whether the `quality_budget`
 is one shared cap or per-model (tuned by observation).
+
+---
+
+## Participants — deferred grants and growth
+
+From [`plans/participants.md`](../plans/participants.md) (decision #36). Guest and collaborator are being
+built first. The rest waits, roughly in this order; observer and the agent level are deliberately last.
+
+- **A voice of its own**: per-participant TTS voice. Streaming adapters matter here
+  ([`investigations/voice-latency.md`](../investigations/voice-latency.md)).
+- **A group mode**: the agent hears every line and chimes in when it has something useful, instead of
+  only when addressed. It's appealing for a game master, but it needs the agent to reliably stay quiet
+  otherwise, which models are poor at. Gate it per agent (`session.group: true`), and measure how often it
+  wrongly answers or acts before making it a default anywhere.
+- **A world MCP session per participant**, so a collaborator grant isn't limited to the live agent's
+  tools.
+- **Other runtimes** (a scripted mind) passing the same participant tests, and a non-Claude CLI joining.
+- **Non-loopback participants**: per-participant tokens.
+- **The Director as a participant**: the agent runtime talking to the world only through this interface,
+  which would let the companion runtime move to its own private project.
+- **Vision from the headset**: an opt-in "show Claude this" frame from the headset's virtual layer. The
+  passthrough camera isn't exposed to the page.
+
+### Far back — not prioritised
+
+- **The observer level** as a grant: perceive without speaking. Its body and sight (the headless client,
+  the orb, `move`, `look_at`, `look` view and map) were pulled forward and built 2026-12-08
+  (specs/agents.md §8.7). Still open there: `move` onto a surface by number, a view from a person's eyes
+  ("what does Daniel see"), and the client's first-connection side effects for a body in a space someone
+  is holding.
+- **Avatars a participant designs.**
+  - Built from primitives, a library model, or later a rigged figure.
+  - Stored with the participant's user, never in a world.
+  - Rules:
+    - a size cap of about 1.5 m;
+    - it may not overlap a person's head;
+    - a name label it can't remove;
+    - anyone present may hide it, and the owner may reset it;
+    - the public-world publish rule;
+    - polygon and texture budgets.
+  - The default is a glowing orb with the name label.
+- **The agent level's growth.** The first cut (`External`, specs/agents.md §8.6) stays as built, a
+  debugging tool. Later:
+  - make it an explicit grant with two yeses (the agent's `llms` names `External`, and the owner grants
+    it), instead of `llm external` alone;
+  - give its turns their own events in the participant's inbox.
+
+### Found in the first live inhabit session (2026-12-16)
+
+- **The body sees a different real-surface height from the headset.** Claude Code built a table top on the
+  stored geometry of `real_table_79` (`spaces/space-1.json`: centre y 0.121, extent 1.24 × 0.60). In the
+  body's view it sat exactly on the table's wireframe outline. Daniel, in the headset, saw it *below* the
+  outline, and slightly off in size. The headset was running with today's floor-height fix, so it most likely
+  draws real surfaces from its live registration, while the body (a headless client with no XR) draws the
+  stored transforms. Until the two agree, a participant can't match virtual objects to real furniture by
+  looking. Fix: give the body the same frame the headset uses (or report the offset to the participant).
+- **The world's y=0 is not the real floor.** Real floors are at y ≈ −0.37 (living room), −0.27 (kitchen) and
+  −0.34 (bedroom), yet `place_asset` auto-sits on y=0 and the craft notes say "the floor is y=0". Everything
+  placed first floated about 37 cm until it was moved down by hand. Floors also differ by about 10 cm between
+  rooms. Either align the frame so the floor is 0, or tell participants the floor height per room in the
+  live context.
+- **`look(what="tools")` is 68 KB.** It returns every schema with the full transcript. One tool's schema at
+  a time (`look(what="tools", name=…)`) would save a large chunk of context per session.
+- **`--agent claude` silently lost to the world server's live agent.** When the agent server starts before
+  the world server, it opens `builder` and "adopts the live agent" when the world server arrives, overriding
+  the explicit `--agent`. An explicit flag should win, or at least be logged when it doesn't.
+- **The library has no Japanese models.** `place_asset` matched "Ceiling Light" for an andon lantern, a
+  pedestal table for a chabudai, and a 0-triangle "Tree" for a bonsai. That 0-tris asset should be flagged or
+  pruned.

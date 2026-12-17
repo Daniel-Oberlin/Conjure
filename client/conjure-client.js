@@ -1417,6 +1417,7 @@
   // wasd/mouse take over. Desktop only (in AR the headset places you); #world-root is identity on
   // desktop, so the owner's world-frame pose is also the scene-frame position for the rig.
   function maybeSpawnGuest(ownerPose) {
+    if (window.ConjureBody && window.ConjureBody.active) return;   // a participant's body places itself
     var sc = document.querySelector("a-scene");
     // `isPresenting` is the canonical WebXR flag (true for immersive AR *and* VR); is('vr-mode') is a
     // fallback for A-Frame builds that set the state slightly differently — same pairing as the eye
@@ -1453,7 +1454,7 @@
   // read both the yaw (whole avatar turns) and the up/down gaze (eyes ride up/down the sphere).
   //var EYE_R = 0.045, EYE_S = Math.sin(Math.PI / 8), EYE_C = Math.cos(Math.PI / 8);   // 22.5°
   var EYE_R = 0.03, EYE_S = Math.sin(Math.PI / 12), EYE_C = Math.cos(Math.PI / 12); 
-  function setAvatar(user, pose, anchor) {
+  function setAvatar(user, pose, anchor, kind) {
     var THREE = AFRAME.THREE;
     var scA = document.querySelector("a-scene");
     var rcA = scA && scA.components && scA.components["space-capture"];
@@ -1481,6 +1482,8 @@
     }
     var wr = document.getElementById("world-root"); if (!wr) return;
     var el = document.getElementById("avatar-" + user);
+    if (kind === "orb") return setOrb(wr, el, user, pose);
+    if (el && el.dataset.kind === "orb") { el.parentNode.removeChild(el); el = null; }
     if (!el) {
       el = document.createElement("a-entity"); el.id = "avatar-" + user;
       var lx = (-EYE_S * R_AV).toFixed(4), rx = (EYE_S * R_AV).toFixed(4), ez = (-EYE_C * R_AV).toFixed(4);
@@ -1504,6 +1507,38 @@
     var body = el.querySelector(".body");
     body.setAttribute("height", h);
     body.setAttribute("position", "0 " + ((h / 2) - hy) + " 0");   // box: floor → just below the head, local
+  }
+  // A participant's body (an AI inhabiting the room, client/conjure-body.js) shows as a glowing orb at its
+  // eye position, with a short beam the way it's looking (yaw and pitch both) and its name over it, so
+  // you can see where it is, where it's looking and when it moves. Not a person's sphere-on-box: it has no
+  // body on the floor, and shouldn't read as one.
+  var ORB_R = 0.12;
+  function setOrb(wr, el, user, pose) {
+    if (el && el.dataset.kind !== "orb") { el.parentNode.removeChild(el); el = null; }
+    if (!el) {
+      el = document.createElement("a-entity"); el.id = "avatar-" + user; el.dataset.kind = "orb";
+      el.innerHTML = '<a-sphere class="orb" radius="' + ORB_R + '" segments-width="24" segments-height="16"'
+        + ' material="shader: standard; color: ' + INFO_COLOR + '; emissive: ' + INFO_COLOR + '; emissiveIntensity: 0.9; opacity: 0.85; transparent: true"'
+        + ' animation="property: scale; from: 0.92 0.92 0.92; to: 1.06 1.06 1.06; dir: alternate; loop: true; dur: 1400; easing: easeInOutSine"></a-sphere>'
+        + '<a-sphere radius="' + (ORB_R * 1.6) + '" material="shader: flat; color: ' + INFO_COLOR + '; opacity: 0.12; transparent: true; depthWrite: false"></a-sphere>'
+        + '<a-entity class="gaze">'
+        +   '<a-cylinder radius="0.008" height="0.35" position="0 0 ' + (-ORB_R - 0.175) + '" rotation="90 0 0"'
+        +     ' material="shader: flat; color: #ffffff; opacity: 0.8; transparent: true"></a-cylinder>'
+        +   '<a-sphere radius="0.022" position="0 0 ' + (-ORB_R - 0.35) + '" material="shader: flat; color: #ffffff"></a-sphere>'
+        + '</a-entity>'
+        + '<a-text class="label" value="' + String(user).replace(/[<>"&]/g, "") + '" align="center" width="1.6"'
+        +   ' color="#ffffff" position="0 ' + (ORB_R + 0.12) + ' 0"></a-text>';
+      wr.appendChild(el);
+    }
+    el.setAttribute("position", pose.p[0] + " " + pose.p[1] + " " + pose.p[2]);
+    var aim = pose.q ? WM.avatarAim(AFRAME.THREE, pose.q) : { yawDeg: 0, pitchDeg: 0 };
+    el.querySelector(".gaze").setAttribute("rotation", aim.pitchDeg + " " + aim.yawDeg + " 0");
+    var lab = el.querySelector(".label");
+    var c = document.querySelector("a-scene").camera;            // keep the name facing the viewer
+    if (lab && lab.object3D && c) {
+      var cp = new AFRAME.THREE.Vector3(); c.getWorldPosition(cp);
+      lab.object3D.rotation.y = Math.atan2(cp.x - pose.p[0], cp.z - pose.p[2]);
+    }
   }
   function removeAvatar(user) {
     var el = document.getElementById("avatar-" + user);
@@ -1529,6 +1564,7 @@
       : cam.matrixWorld;
     m.decompose(p, q, s);
     var msg = { type: "presence", pose: { p: [p.x, p.y, p.z], q: [q.x, q.y, q.z, q.w] } };
+    if (window.ConjureBody && window.ConjureBody.active) msg.avatar = "orb";   // a participant's body (conjure-body.js)
     // Plane-relative head anchor (§5.1) for co-located AR avatars: author the head against MY OWN local
     // walls so each receiver re-solves it against ITS walls — the avatar lands on the SAME real walls I see,
     // with no shared rigid-frame error. Orientation is free (gaze pitches/rolls). The F_ref pose above stays
@@ -1582,7 +1618,7 @@
       }                                                   // snapshot (re-admit on go-public) un-blanks us
 
       else if (msg.type === "presence") {
-        setAvatar(msg.user, msg.pose, msg.anchor);
+        setAvatar(msg.user, msg.pose, msg.anchor, msg.avatar);
         if (msg.user === worldOwner) maybeSpawnGuest(msg.pose);   // a guest drops in to the owner's right
       }
       else if (msg.type === "module_event") window.ConjureBus._dispatch(msg);   // peer's dynamic-module event

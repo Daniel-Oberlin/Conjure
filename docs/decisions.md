@@ -37,6 +37,7 @@ Consequential forks. Each is `OPEN` until we choose; then we record the choice a
 | 33 | Audio to and from the Quest: which transport, which door, which process? | ✅ RESOLVED | Raw PCM over the page's own WebSocket, relayed by the world server to a per-connection pipeline in the voice server; AEC in the page; push-to-talk by default |
 | 34 | Who protects the seed from an early capture — a timed server window, or client evidence? | ✅ RESOLVED | Client gates on evidence (settled, fit, selection resolved), one predicate answering mint and prune separately; the 2026-07 server freeze was removed on half a rationale |
 | 35 | Who may change a shared world: per-person rights, or the agent acting for everyone? | ✅ RESOLVED | The world's agent serves everyone present by default (`serves`); a user's other agents may work in it when the host lists them (`agent <name> visit`); no delegation, no per-guest operation lists |
+| 36 | An AI in the room: the agent's model, or a participant of its own? | ✅ RESOLVED | A participant, always itself; grants (observer, guest, collaborator, agent) add capabilities; only the agent level lends the agent's role and voice |
 
 > Numbering note: §15 appears twice (an older "Users, spaces, and a user-first namespace" section
 > predates the table row for world/space identity), and §16 has a section but no table row. External
@@ -860,3 +861,41 @@ a public session, where sharing is the point.
 - **Leaving the user-only check in the gate**: it already lets any of a user's agents edit any of that
   user's worlds. Unreachable today, but the visit rule needs a full-scope check anyway.
 
+### 36. An AI in the room: the agent's model, or a participant of its own? — ✅ RESOLVED
+**Choice:** A **participant**. An outside AI (Claude Code first) joins as a Conjure user in your
+position: it talks to the agent, and the agent answers it. It is always itself. Conjure gives it house
+rules, never a persona. A ladder of grants from the session owner adds capabilities:
+- **observer**: body, sight, hearing;
+- **guest** (the default): speak to the room or ask the agent;
+- **collaborator**: a granted list of world tools, in its own name;
+- **agent**: take the agent role, as its model.
+
+Only the agent level lends something that isn't the participant's own (the agent's voice and turns), and even
+then the participant follows the agent's prompt as house rules. A participant is implemented as a hub connection
+(`ParticipantConn`), so it hears the conversation through the same fan-out, under the same privacy rules
+as a person, and speaks through the same turn path. Planned 2026-11-27:
+[`plans/participants.md`](./plans/participants.md). Guest and collaborator are built first; observer
+and the agent level's growth wait, far back in the backlog.
+
+**Vocabulary:** whoever joins, person or AI, is a **participant**, never an "external agent" or a
+"mind"; **the agent** is only the role (or a definition like the builder); **model** is what drives an
+agent; *inhabiting* is the whole concept.
+
+**Why:** The first cut (2026-11-27) cut at the LLM seam: Claude Code became the agent's model (`External`).
+That was cheap, and it works, but on 2026-11-27 the user pointed out that a true participant isn't the
+agent. It should be able to talk *to* the builder or a game master, and come as itself. As a guest it
+exercises the real path (your agent, its model, its tool choices), which is what a debugging probe should
+test. The deeper capabilities are still wanted: direct tools for debugging, or an AI that shapes the
+scene itself, and driving an agent's turns by hand. So they're grants on one identity, not separate
+modes, and they all share one permission system (an agent's `tools` vocabulary through the same gate) and
+one floor, where people come first.
+
+**Rejected:**
+- **The agent level as the main design**: it skips the agent, so it can't test it, and it makes the outside AI
+  someone else.
+- **A parallel event channel** beside the hub: it would need its own privacy check, its own echo
+  handling and its own turn path, and would drift. A participant as a `Conn` gets all three for free.
+- **A queue per participant**: a sequenced ring buffer with a cursor survives reconnects and slow tool
+  calls and returns events in batches.
+- **Separate clients or tool sets per level**: the interface is the same at every level, and a call
+  above your grant is refused with a reason.

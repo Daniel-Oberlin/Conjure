@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "conjure-mind": {
+      "command": ".venv/bin/python",
+      "args": ["-m", "conjure.mind_mcp"],
+      "env": {
+        "CONJURE_AGENT_URL": "${CONJURE_AGENT_URL:-http://localhost:8770}"
+      }
+    }
+  }
+}
