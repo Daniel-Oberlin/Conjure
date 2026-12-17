@@ -1146,3 +1146,26 @@ built first. The rest waits, roughly in this order; observer and the agent level
   - make it an explicit grant with two yeses (the agent's `llms` names `External`, and the owner grants
     it), instead of `llm external` alone;
   - give its turns their own events in the participant's inbox.
+
+### Found in the first live inhabit session (2026-12-16)
+
+- **The body sees a different real-surface height from the headset.** Claude Code built a table top on the
+  stored geometry of `real_table_79` (`spaces/space-1.json`: centre y 0.121, extent 1.24 × 0.60). In the
+  body's view it sat exactly on the table's wireframe outline. Daniel, in the headset, saw it *below* the
+  outline, and slightly off in size. The headset was running with today's floor-height fix, so it most likely
+  draws real surfaces from its live registration, while the body (a headless client with no XR) draws the
+  stored transforms. Until the two agree, a participant can't match virtual objects to real furniture by
+  looking. Fix: give the body the same frame the headset uses (or report the offset to the participant).
+- **The world's y=0 is not the real floor.** Real floors are at y ≈ −0.37 (living room), −0.27 (kitchen) and
+  −0.34 (bedroom), yet `place_asset` auto-sits on y=0 and the craft notes say "the floor is y=0". Everything
+  placed first floated about 37 cm until it was moved down by hand. Floors also differ by about 10 cm between
+  rooms. Either align the frame so the floor is 0, or tell participants the floor height per room in the
+  live context.
+- **`look(what="tools")` is 68 KB.** It returns every schema with the full transcript. One tool's schema at
+  a time (`look(what="tools", name=…)`) would save a large chunk of context per session.
+- **`--agent claude` silently lost to the world server's live agent.** When the agent server starts before
+  the world server, it opens `builder` and "adopts the live agent" when the world server arrives, overriding
+  the explicit `--agent`. An explicit flag should win, or at least be logged when it doesn't.
+- **The library has no Japanese models.** `place_asset` matched "Ceiling Light" for an andon lantern, a
+  pedestal table for a chabudai, and a 0-triangle "Tree" for a bonsai. That 0-tris asset should be flagged or
+  pruned.
