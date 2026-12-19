@@ -194,6 +194,19 @@ The conversation is shared and attributed — other users by name, the agent by 
 (`builder: …`). Quiet by default; add `-v` for tool calls and library logs. (`conjure-cli` needs the
 agent server running + `ANTHROPIC_API_KEY`.)
 
+### Splat avatars
+
+A rigged **Gaussian-splat person** (from splat-lab / the LHM++ exporter) imports as a figure whose body is
+splats. It poses by name, plays and retargets Conjure's clips, and is grabbed and grounded like any
+figure. Spark draws it, inside A-Frame's own three.js. With the world server running:
+
+```bash
+python -m conjure.splat_avatar ~/Desktop/dev/splat-lab/public/models/dress --label "Dress"   # --private, --dry-run
+```
+
+Then place it from the library like any model. `?splat=80k` (or `40k`) loads a lighter build on that
+client. Design: [figures spec §9a](./docs/specs/figures.md); open items: [figures backlog](./docs/backlogs/figures.md).
+
 ### Claude Code inhabiting Conjure
 
 Claude Code can *inhabit* an agent: hear what people in the room say, act on the world with the agent's
@@ -304,10 +317,11 @@ conjure/    world server (schema · world store · FastAPI app · MCP tools + ro
             assets pipeline · image-gen registry · config · doctor
 agents/     bundled agent defs (builder/: agent.json + prompt.md) + servers.json (MCP registry);
             user-authored agents in ~/.config/conjure/agents/ shadow these (docs/specs/config.md)
-client/     A-Frame WebXR client + live patch applier
+client/     A-Frame WebXR client + live patch applier (vendor/: Spark for splat avatars)
 examples/   starter world + hand-authored example patches
 scripts/    setup.sh, serve.sh (Tailscale serve), tunnel.sh (cloudflared fallback), send_patch.py,
             send_space.py (synthetic space), mcp_smoke.py, mic_check.py, vad_check.py,
+            gen_three_shim.mjs (the "three" module Spark imports, re-exporting A-Frame's),
             blend_to_glb.py + pose_test.py (figure conversion / render a pose),
             pose_eval.py (does the pose tool description still steer the director?),
             pose_library.py (check every named pose against every rig),

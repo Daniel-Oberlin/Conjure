@@ -4,7 +4,7 @@
 // sphere is left untouched. See docs / the env schema: env.sky.grounded selects this path.
 //
 // The GroundedSkybox class below is vendored verbatim (geometry + warp math) from three.js r161
-// (examples/jsm/objects/GroundedSkybox.js — matches A-Frame 1.5.0's bundled three), adapted only to
+// (examples/jsm/objects/GroundedSkybox.js, written against A-Frame 1.5.0's three; the client is on 1.8 / r184 now), adapted only to
 // use A-Frame's THREE instead of an ES module import. Upstream is MIT-licensed.
 (function () {
   var THREE = AFRAME.THREE;

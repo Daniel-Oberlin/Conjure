@@ -54,10 +54,10 @@ AFRAME.registerComponent('scene-environment', {
     }
     if (!this.generated) { this.generated = this.build(renderer); }
     scene.environment = this.generated;
-    // `scene.environmentIntensity` is the obvious knob and it does not exist here: A-Frame 1.5.0 bundles
-    // three r158 and it landed in r163. Setting it would be a control that silently does nothing, so
-    // intensity is baked into the gradient instead (see `build`) and this only rides along if a later
-    // three turns up underneath us.
+    // `scene.environmentIntensity` is the obvious knob, but it landed in three r163 and this was written
+    // on A-Frame 1.5.0 (r158), where setting it silently did nothing. So intensity is baked into the
+    // gradient instead (see `build`). The client is on A-Frame 1.8 (r184) now, where the property exists;
+    // it is pinned to 1 so the baked intensity is the only one that applies.
     if ('environmentIntensity' in scene) { scene.environmentIntensity = 1; }
   },
 

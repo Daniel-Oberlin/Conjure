@@ -1,0 +1,183 @@
+"""Splat avatars (conjure/splat_avatar.py): a Gaussian-splat person imported as a FIGURE whose body is splats.
+
+The import's job is to make the avatar look, to everything downstream, like any rigged model: a skeleton
+GLB with a validated humanoid map, a rig signature (without which no clip can be aimed at it), life-size
+bounds with the feet on y = 0, and the splat files stored beside it where nothing sweeps them away.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import struct
+from pathlib import Path
+
+import pytest
+
+from conjure import splat_avatar as sa
+from conjure.figures import split_glb
+from conjure.importer import plan_import
+
+SKELETON = json.loads((Path(__file__).parent / "fixtures" / "smplx_skeleton.json").read_text())
+
+
+def _ply(n: int, lo=(-0.7, -1.3, -0.15), hi=(0.7, 0.45, 0.13)) -> bytes:
+    """A binary PLY of `n` splat centres spread evenly through a box (plus one opacity float per splat,
+    so the reader has to honour the property list rather than assume xyz is all there is)."""
+    head = (f"ply\nformat binary_little_endian 1.0\nelement vertex {n}\nproperty float x\nproperty float y\n"
+            f"property float z\nproperty float opacity\nend_header\n").encode()
+    body = b"".join(struct.pack("<4f", *(lo[k] + (hi[k] - lo[k]) * (i / max(1, n - 1)) for k in range(3)), 1.0)
+                    for i in range(n))
+    return head + body
+
+
+def _skin(n: int) -> bytes:
+    return struct.pack(f"<{n * 4}H", *([0, 0, 0, 0] * n)) + struct.pack(f"<{n * 4}f", *([1.0, 0, 0, 0] * n))
+
+
+def _folder(n: int = 200, variants=("",)) -> dict[str, bytes]:
+    files = {"skeleton.json": json.dumps(SKELETON).encode()}
+    for v in variants:
+        suffix = f"_{v}" if v else ""
+        k = n if not v else n // 2
+        files[f"avatar{suffix}.ply"] = _ply(k)
+        files[f"skin{suffix}.bin"] = _skin(k)
+    return files
+
+
+# ---------------------------------------------------------------------------- the skeleton GLB
+
+
+def test_the_skeleton_imports_as_a_figure_with_a_stated_map_and_a_rig_signature():
+    p = sa.plan(_folder())
+    a = plan_import("ava.glb", p["glb"], {}).attributes
+    assert a["rigged"] is True
+    assert a["humanoid_source"] == "vrm"
+    assert len(a["humanoid"]) == 55 and a["humanoid"]["hips"] == "pelvis"
+    # Without a signature /figure/clip refuses every clip ("no humanoid map"), so this is the line that
+    # says the avatar can be animated at all. It needs every limb to drive geometry (validate()).
+    assert a.get("rig_sig")
+    assert a.get("humanoid_axes")
+
+
+def test_the_feet_stand_on_zero_and_the_height_is_the_splats():
+    p = sa.plan(_folder())
+    a = plan_import("ava.glb", p["glb"], {}).attributes
+    assert abs(a["bbox_min"][1]) < 1e-4, "the soles should be lifted onto y = 0"
+    assert a["height_m"] == pytest.approx(1.75, abs=0.01)
+
+
+def test_the_root_node_lifts_the_joints_and_the_box_is_skinned():
+    doc, _ = split_glb(sa.plan(_folder())["glb"])
+    root = doc["nodes"][0]
+    assert root["name"] == sa.ROOT_NODE
+    assert root["translation"][1] == pytest.approx(1.3, abs=0.01)
+    assert doc["skins"][0]["joints"] == list(range(1, 56))
+    assert doc["meshes"][0]["primitives"][0].get("indices") is not None   # a SkinnedMesh on the client
+
+
+def test_ply_bounds_trims_floaters():
+    body = _ply(2000)
+    count, props, off = sa.ply_header(body)
+    assert count == 2000 and [n for _, n in props] == ["x", "y", "z", "opacity"]
+    # One stray Gaussian 3 m above the head must not make her 5 m tall.
+    stray = body.replace(b"element vertex 2000", b"element vertex 2001") + struct.pack("<4f", 0, 3.0, 0, 1)
+    lo, hi = sa.ply_bounds(stray)
+    assert hi[1] < 0.5
+
+
+# ---------------------------------------------------------------------------- the folder
+
+
+def test_variants_are_found_and_paired():
+    p = sa.plan(_folder(variants=("", "80k")))
+    assert set(p["variants"]) == {"full", "80k"}
+    assert p["variants"]["80k"]["splats"] == 100
+
+
+@pytest.mark.parametrize("breakage, message", [
+    (lambda f: f.pop("skeleton.json"), "skeleton.json"),
+    (lambda f: f.pop("skin.bin"), "pair"),
+    (lambda f: f.__setitem__("skin.bin", _skin(7)), "rows"),
+    (lambda f: f.__setitem__("avatar.ply", b"not a ply"), "PLY"),
+])
+def test_a_broken_folder_is_refused_with_a_reason(breakage, message):
+    files = _folder()
+    breakage(files)
+    with pytest.raises(sa.SplatAvatarError, match=message):
+        sa.plan(files)
+
+
+def test_only_the_avatar_files_are_read():
+    names = ["avatar.ply", "skin.bin", "skeleton.json", "catwalk.anim.bin", "mesh_fine.bin", "avatar_40k.ply",
+             "skin_40k.bin", "skirt_skin.jpg"]
+    assert set(sa.wanted_files(names)) == {"avatar.ply", "skin.bin", "skeleton.json", "avatar_40k.ply",
+                                           "skin_40k.bin"}
+
+
+# ---------------------------------------------------------------------------- the server
+
+
+def _import(client, files, **extra):
+    body = {"label": "Ava", "files": {n: base64.b64encode(b).decode() for n, b in files.items()}, **extra}
+    return client.post("/library/import_splat_avatar", json=body).json()
+
+
+def test_import_catalogs_the_figure_and_stores_the_splats_beside_it(srv, client):
+    out = _import(client, _folder(variants=("", "40k")), notes="test avatar")
+    assert out["ok"], out
+    row = srv.library.get(out["id"])
+    attrs = json.loads(row["attributes"])
+    assert row["kind"] == "model" and row["label"] == "Ava" and row["notes"] == "test avatar"
+    assert attrs["rigged"] and attrs["rig_sig"]
+    splat = attrs["splat"]
+    assert splat["root"] == sa.ROOT_NODE and len(splat["joints"]) == 55
+    for v in ("full", "40k"):
+        for f in (splat["variants"][v]["ply"], splat["variants"][v]["skin"]):
+            assert (srv.ASSET_CACHE / f).exists()
+            assert srv.library.get(f) is None, "a part of the avatar, not an asset of its own"
+
+
+def test_private_import_is_private(srv, client):
+    out = _import(client, _folder(), public=False)
+    assert srv.library.get(out["id"])["public"] == 0
+
+
+def test_a_broken_folder_is_refused_by_the_server(srv, client):
+    files = _folder()
+    files.pop("skin.bin")
+    out = _import(client, files)
+    assert out["ok"] is False and "pair" in out["error"]
+
+
+def test_placing_it_adds_the_splat_component(srv, client):
+    aid = _import(client, _folder(variants=("", "80k")))["id"]
+    r = client.post("/place_cached_asset", json={"id": aid, "name": "ava"}).json()
+    assert r["ok"], r
+    ent = next(e for e in client.get("/world").json()["entities"] if e["id"] == "ava")
+    assert ent["meta"]["rigged"] and ent["meta"]["splat"]
+    comp = ent["components"]["splat-avatar"]
+    variants = json.loads(comp["variants"])
+    assert set(variants) == {"full", "80k"}
+    assert variants["full"]["ply"].startswith("/assets/") and variants["full"]["ply"].endswith(".ply")
+    assert len(json.loads(comp["joints"])) == 55
+    assert ent["transform"]["scale"] == [1.0, 1.0, 1.0], "a figure is placed at life size"
+
+
+def test_gc_keeps_the_splat_files_of_a_catalogued_avatar(srv, client, tmp_path, monkeypatch):
+    d = tmp_path / "assets"
+    d.mkdir()
+    monkeypatch.setattr(srv, "ASSET_CACHE", d)
+    out = _import(client, _folder())
+    (d / "loose.bin").write_bytes(b"x")
+    names = {f["name"] for f in client.post("/admin/gc", json={}).json()["files"]}
+    assert names == {"loose.bin"}, "the avatar's .ply/.bin have no rows, but they are not garbage"
+    assert out["ok"]
+
+
+def test_every_asset_reference_in_one_string_is_found(srv):
+    # `splat-avatar` packs several URLs into one JSON string; the first-only parse kept the .ply and let
+    # gc delete the skin (or, uncatalogued, all but one file).
+    doc = {"entities": [{"components": {"splat-avatar": {"variants": json.dumps(
+        {"full": {"ply": "/assets/a.ply", "skin": "/assets/a.bin"}, "40k": {"ply": "/assets/b.ply?v=1",
+                                                                           "skin": "/assets/b.bin"}})}}}]}
+    assert srv._referenced_asset_ids(doc) == {"a.ply", "a.bin", "b.ply", "b.bin"}

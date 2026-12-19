@@ -508,7 +508,19 @@ class AssetLibrary:
         `gc` gets from the catalog; the other half comes from the worlds."""
         with self._lock:
             rows = self._db.execute("SELECT id, filename FROM assets").fetchall()
-        return {v for r in rows for v in (r[0], r[1]) if v}
+            # A splat avatar's .ply/.bin files have no rows of their own: they are parts of the avatar's
+            # row, named in its `attributes.splat` (conjure/splat_avatar.py), and live while it does.
+            splats = self._db.execute("SELECT attributes FROM assets WHERE kind = 'model' AND "
+                                      "attributes LIKE '%\"splat\"%'").fetchall()
+        out = {v for r in rows for v in (r[0], r[1]) if v}
+        for (raw,) in splats:
+            try:
+                variants = (json.loads(raw or "{}").get("splat") or {}).get("variants") or {}
+            except ValueError:
+                continue
+            out |= {f for d in variants.values() if isinstance(d, dict)
+                    for f in (d.get("ply"), d.get("skin")) if f}
+        return out
 
     def local_rows(self) -> list[dict]:
         """Every row that names a FILE in the asset store — the ones whose bytes `gc` can find missing. A

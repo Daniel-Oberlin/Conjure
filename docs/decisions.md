@@ -899,3 +899,31 @@ one floor, where people come first.
   calls and returns events in batches.
 - **Separate clients or tool sets per level**: the interface is the same at every level, and a call
   above your grant is refused with a reason.
+
+### 37. Splat avatars in Conjure: their own renderer, or figures drawn by Spark inside A-Frame? — ✅ RESOLVED
+**Choice:** A splat avatar is a **figure**: its skeleton is a GLB that the ordinary importer reads (stated
+humanoid map, axes, rig signature, bounds), and the `splat-avatar` component draws the body with **Spark,
+in A-Frame's own three**, skinning each splat from the joints every frame. The client moved to
+**A-Frame 1.8** (three r184) because Spark needs three ≥ r180, and an **import map** points Spark's
+`"three"` at A-Frame's global THREE. ([`specs/figures.md §9a`](./specs/figures.md).)
+
+**Why:** Everything Conjure already does to a person (pose a bone by name, play and retarget clips,
+voices, grab, grounding, the director's figure tools) runs on a node tree with a humanoid map. Making
+the avatar a figure got all of it for the cost of one import function and one component. splat-lab had
+already proved Conjure's retargeter drives SMPL-X splats (`conjure_clips.py`). One three and one renderer
+keep a single render loop, a single XR session and one depth buffer, so occlusion and sorting against
+the room work as for any content.
+
+**Rejected:**
+- **The mesh first** (splat-lab's marching-cubes body as an ordinary figure GLB): cheaper, but Daniel chose
+  to go straight to the splats (2026-12-19).
+- **A second three for Spark beside A-Frame 1.5's**: two renderers fighting over one XR session and
+  framebuffer, and classes that fail `instanceof` across the two.
+- **A-Frame's ES-module build** (`aframe.module.min.js`, which imports `"three"` itself): the cleanest
+  sharing, but module scripts are deferred, and every client file registers components as a classic
+  script after A-Frame loads.
+- **PlayCanvas's gsplat** (splat-lab's other renderer): a second engine; it has no skinning, so it needs a
+  work-buffer modifier and is dual-quaternion only.
+- **A new asset kind for avatars**: every figure path would need to learn it. As a model whose
+  `attributes.splat` names its parts, it is a figure everywhere and a splat avatar only in the client.
+

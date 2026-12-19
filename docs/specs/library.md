@@ -72,6 +72,13 @@ assets_vec  USING vec0(asset_id, kind, embedding float[N])   -- created LAZILY a
 vec_meta(dim)                               -- the dim assets_vec was built at
 ```
 
+**A splat avatar is one row with parts.** Its `.ply` / `.bin` files are content-addressed in the
+asset store like any blob but have no rows: they are named in the avatar model's `attributes.splat`
+([`specs/figures.md §9a`](./figures.md)), served at `/assets/<id>` and found only through it. `gc` keeps
+them as long as the row exists (`AssetLibrary.all_files` includes them) and also keeps every `/assets/`
+reference anywhere in a world document. A component may pack several URLs into one string, so every
+occurrence counts, not just the first.
+
 **Core columns plus a per-kind `attributes` bag.** Truly-common fields are columns; kind-specific ones
 live in JSON, so a new kind adds no columns and no null sprawl. `transparent` is the one field promoted
 back out of `attributes` into a column, because it is *queried* — `WHERE transparent=1` finds decals,

@@ -1317,14 +1317,17 @@ def _model_entity_op(eid: str, model_id: str, *, title, licence, attribution, cr
                      humanoid=None, humanoid_axes=None, humanoid_follows=None,
                      parts=None, parts_hidden=None, morph_names=None,
                      expression_scheme="", hand_joints=None, hand_side="",
-                     hand_wearable=False) -> dict:
+                     hand_wearable=False, splat=None) -> dict:
     """Build the `add` op for a glTF model entity, auto-scaled and carrying its license/attribution. Shared
     by /place_asset (web) and /place_cached_asset (library reuse). `placement` (docs §5b/c) drives how each
     client re-solves it: "grounded" (default — sits on the LOCAL floor, upright) or "free" (keeps the full
     authored 3-D pose, so it can float / rest at any height).
 
     `rigged` marks a FIGURE: placed at life size rather than normalized, and flagged in `meta` so the
-    client can treat it as one (docs/backlogs/figures.md)."""
+    client can treat it as one (docs/backlogs/figures.md).
+
+    `splat` (a splat avatar's `attributes.splat`, conjure/splat_avatar.py) adds the `splat-avatar`
+    component: the GLB is then only the skeleton, and the body is drawn from the splat files it names."""
     rec = SimpleNamespace(bbox_min=bbox_min, bbox_max=bbox_max)
     model_pos, model_scale = _normalize(rec, pos, size_m, rigged=rigged)
     mode = placement if placement in ("grounded", "free") else "grounded"
@@ -1376,6 +1379,17 @@ def _model_entity_op(eid: str, model_id: str, *, title, licence, attribution, cr
             meta["hand_joints"] = dict(hand_joints)
             meta["hand_side"] = hand_side or ""
     components: dict = {"gltf-model": f"/assets/{model_id}"}
+    if splat and splat.get("variants"):
+        # A SPLAT AVATAR. Each variant's files by URL, and the joint order skin.bin's indices refer to:
+        # the client skins every splat from the named joints' live transforms (client/splat-avatar.js).
+        # JSON strings for the same reason as `figure`'s fields: A-Frame schema types are flat strings.
+        meta["splat"] = True
+        components["splat-avatar"] = {
+            "variants": json.dumps({v: {"ply": f"/assets/{d['ply']}", "skin": f"/assets/{d['skin']}",
+                                        "splats": d.get("splats")} for v, d in splat["variants"].items()}),
+            "joints": json.dumps(splat.get("joints") or []),
+            "root": splat.get("root") or "splat_root",
+        }
     if parts_hidden:
         # WHAT THE SOURCE HAD SWITCHED OFF, applied from the first frame. A composed capture carries its
         # own wardrobe — the scene states which pieces are off, and the asset keeps them so they can be
@@ -1478,6 +1492,9 @@ def _with_notice(out: dict, notice: Optional[str]) -> dict:
     return out
 
 
+_ASSET_REF = re.compile(r"/assets/([^/?\"'\s#]+)")
+
+
 def _referenced_asset_ids(doc: dict) -> set[str]:
     """Every catalog asset id a world doc references — any '/assets/<id>' string anywhere in it (entity
     materials, gltf-model, skybox src). A schema-agnostic walk, so new reference sites are covered free."""
@@ -1485,8 +1502,10 @@ def _referenced_asset_ids(doc: dict) -> set[str]:
 
     def walk(x):
         if isinstance(x, str):
-            if "/assets/" in x:
-                ids.add(x.split("/assets/", 1)[1].split("/")[0].split("?")[0])
+            # EVERY occurrence, not the first: a component may pack several URLs into one JSON string
+            # (`splat-avatar`'s variants), and a sweep that sees only the first deletes the rest.
+            for m in _ASSET_REF.finditer(x):
+                ids.add(m.group(1))
         elif isinstance(x, dict):
             for v in x.values():
                 walk(v)
@@ -4496,7 +4515,8 @@ async def place_cached_asset(req: PlaceCachedAssetRequest) -> dict:
                           expression_scheme=attrs.get("expression_scheme"),
                           hand_joints=attrs.get("hand_joints"),
                           hand_side=attrs.get("hand_side") or "",
-                          hand_wearable=bool(attrs.get("hand_wearable")))
+                          hand_wearable=bool(attrs.get("hand_wearable")),
+                          splat=attrs.get("splat"))
     await _broadcast({"type": "patch", "patch": store.apply_patch([op], origin="asset")})
     library.touch(req.id)
     return _with_notice({"ok": True, "id": eid, "image_id": req.id, "title": rec["label"]},
@@ -4717,6 +4737,56 @@ async def library_import(req: ImportRequest) -> dict:
                     await _caption_one(a)
     return {"ok": True, "results": results, "imported": len(imported_ids),
             "failed": sum(1 for r in results if not r.get("ok"))}
+
+
+class ImportSplatAvatarRequest(BaseModel):
+    files: dict[str, str]            # folder filename → base64 bytes (avatar*.ply, skin*.bin, skeleton.json)
+    label: str
+    notes: Optional[str] = None
+    creator: Optional[str] = None
+    public: bool = True
+
+
+@app.post("/library/import_splat_avatar")
+async def library_import_splat_avatar(req: ImportSplatAvatarRequest) -> dict:
+    """Import a splat avatar folder as a FIGURE (conjure/splat_avatar.py): its skeleton becomes a GLB that
+    the ordinary model importer reads like any rigged model (humanoid map, axes, bounds), and the splat
+    files are stored beside it, content-addressed, with no catalog rows of their own — they are parts of
+    the avatar, named in its `attributes.splat`, and are found and served only through it."""
+    from . import splat_avatar
+    from .importer import plan_import
+
+    try:
+        files = {name: base64.b64decode(b64) for name, b64 in req.files.items()}
+    except (ValueError, TypeError):
+        return {"ok": False, "error": "bad base64"}
+    try:
+        p = splat_avatar.plan(files)
+    except splat_avatar.SplatAvatarError as exc:
+        return {"ok": False, "error": str(exc)}
+    stored: dict[str, str] = {}
+    for name, data in p["side"].items():
+        sid = f"{hashlib.sha256(data).hexdigest()[:16]}{Path(name).suffix.lower()}"
+        path = ASSET_CACHE / sid
+        if not path.exists():
+            path.write_bytes(data)
+        stored[name] = sid
+    model = plan_import(f"{req.label}.glb", p["glb"], {"label": req.label, "creator": req.creator})
+    if model is None or not model.attributes.get("rigged") or not model.attributes.get("humanoid"):
+        return {"ok": False, "error": "the skeleton GLB did not import as a figure"}
+    attributes = {**model.attributes, "splat": splat_avatar.splat_attributes(stored, p)}
+    asset_id = register_asset(p["glb"], kind="model", ext=".glb", label=req.label, attributes=attributes,
+                              creator=req.creator, params={"source": "import", "splat": True})
+    extra: dict = {}
+    if req.notes:
+        extra["notes"] = req.notes
+    if not req.public:
+        extra["public"] = 0
+    if extra:
+        library.upsert(asset_id, **extra)
+    _slog("figure", f"splat avatar {req.label!r} → {asset_id}: {splat_avatar.describe(p)}")
+    return {"ok": True, "id": asset_id, "label": req.label, "variants": attributes["splat"]["variants"],
+            "height_m": attributes.get("height_m")}
 
 
 # --- procurement: produce/transform an image, return an id; NO scene effect ---------------------

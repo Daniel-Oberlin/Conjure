@@ -43,6 +43,38 @@ it trains everyone to re-run rather than read. It has already cost time twice
 here, once looking like a one-line logging change had broken compose, and once
 during a rooms fix where the only real question was whether the suite was green.
 
+## Splat avatars — open after the first cut (2026-12-19)
+
+Built: [`specs/figures.md §9a`](../specs/figures.md). Proven in desktop Chrome only (Spark under A-Frame
+1.8, a retargeted Conjure clip playing on the dress avatar). Not yet run in the headset.
+
+- **The A-Frame 1.5 → 1.8 upgrade needs a headset pass.** The page loads clean and every component
+  registers, but what only the Quest exercises is untested: hand tracking and `hand-rig`, plane and mesh
+  detection, anchors, controllers (`oculus-touch-controls` is now an alias of `meta-touch-controls`),
+  foveation, occlusion's depth pre-pass. Lights were scaled by π for three r165's physical units;
+  compare a lit model against main. `setupARButton` (conjure-client.js) exists because A-Frame 1.4–1.6
+  didn't render its own Enter AR button on the Quest. 1.8 may draw one beside ours, and entering through
+  it would skip `voice-link`'s hold for the mic prompt. If it shows, hide A-Frame's (`vr-mode-ui`).
+- **No float blend buffer in AR.** splat-lab found the Quest's GPU posterises hundreds of 8-bit blends per
+  pixel (blotchy, pale "shiny" skin) and fixed it by blending into a half-float target and copying once
+  (`splat-lab/src/blendbuffer.js`). That wraps the whole render, which in A-Frame means hooking the scene's
+  render call. Expect the blotches until it's ported.
+- **Frame rate.** splat-lab measured 30–40 fps for one avatar close up, alone. Conjure draws a room as
+  well. The levers splat-lab found: the variant (`?splat=80k|40k`), render scale, Spark's
+  `maxPixelRadius` and `maxStdDev`. None are exposed here yet, and there is no per-device default.
+- **No jaw for voiced clips.** Conjure's humanoid map has no jaw, so a retarget drops it. splat-lab carries
+  it separately (`conjure_clips.py` `jaw_track`). The avatar's map names `jaw`, so a retarget that kept it
+  would move her mouth.
+- **The face, eyes and secondary bones.** SMPL-X has jaw and eyes only, so no blinks or lips, and the
+  clips' skirt and hair chains have nothing to drive.
+- **Ray hits.** Spark's `SplatMesh` raycasts splat by splat. Nothing here has measured what the
+  controller beams cost against 160k splats, or whether grab picks her by her box as for other figures.
+- **The private avatars stay out.** The kaylee-* builds in splat-lab are for private
+  use only. If one is ever imported, use `--private`, and keep it out of public worlds (placing a
+  private asset in a public world publishes it, `_ensure_referenced_public`).
+- **No JS test for `splat-avatar.js`.** The skinning maths (rest from `boneInverses`, the 255 rounding) is
+  checked by eye only. It needs Spark stubbed out of the dynamic import.
+
 ## Open — seen in the headset, not reproducible from files
 
 ### ~~Clip playback has not been run on a headset yet~~ (2026-09-13) — RUN 2026-10-02

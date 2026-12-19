@@ -1199,6 +1199,58 @@ describing it under "figures" sent anyone looking for a captured prop to the wro
 What stays here is everything that happens once the bytes arrive — what makes a model a figure (§1),
 what import records about one (§2), and how its bone map is recovered (§3).
 
+### 9a. Splat avatars — a figure whose body is Gaussian splats
+
+A **splat avatar** is a rigged Gaussian-splat person from splat-lab / the LHM++ exporter (layout:
+splat-lab's README, "The avatar"): `avatar.ply` (rest-pose Gaussians in SMPL-X space: +Y up, facing +Z,
+metres, origin near the pelvis), `skin.bin` (per splat, the top four joints and weights, in .ply order),
+`skeleton.json` (the 55 SMPL-X joints, their zero-pose positions and the .ply's rest rotations), and
+optionally reduced `_80k` / `_40k` pairs.
+
+**It is imported as a figure, not as a new kind of thing.** Posing by name, clips, retargeting, grab and
+grounding all run on a glTF node tree with a humanoid map, so `conjure/splat_avatar.py` writes the
+avatar's SKELETON as a small GLB and that GLB is the catalog row. Everything in §1–§3 then happens to it
+unchanged: the stated VRM map (SMPL-X joint names, the same `HUMANOID` table splat-lab's
+`conjure_clips.py` retargets through), axes, rig signature, bounds. The splat files are stored beside it,
+content-addressed in the asset store with **no catalog rows of their own**, and named in the row's
+`attributes.splat` = `{format: "smplx-lbs", root: "splat_root", joints: [55 names in skin.bin's order],
+variants: {full|80k|40k: {ply, skin, splats}}}`.
+
+The GLB:
+
+- **`splat_root`**, the scene's top node, lifts the joints so the soles stand on y = 0. Its height is the
+  bottom of the splats' box (trimmed 0.1 % per side, so a floater can't set it). The client parents the
+  splats to the same node, so the lift moves both.
+- **The 55 joints** in the .ply's rest pose (zero-pose offsets, rest axis-angles as quaternions).
+- **A skinned bounds mesh** (`splat_bounds`): the splats' box as 12 triangles bound to the pelvis, plus one
+  loose vertex at each joint bound to that joint. Both halves are load-bearing. Without a skinned mesh
+  `glb_bounds` has nothing to measure, so the avatar would be a prop of unknown size. Without a vertex on
+  every joint, `validate()` rejects the map ("drive no geometry"), so there is no rig signature and
+  `/figure/clip` refuses every clip. The client hides the mesh.
+
+**Import:** `python -m conjure.splat_avatar <folder> --label "…"` (`--private`, `--notes`, `--creator`,
+`--dry-run`) posts the folder to `POST /library/import_splat_avatar`. Clips, meshes and verify renders in
+the folder are not read. Placing it is `place_cached_asset` like any model, which adds the `splat-avatar`
+component (variant URLs, joint order, root name) and `meta.splat`.
+
+**The client (`client/splat-avatar.js`).** On `model-loaded` it hides the GLB's geometry, loads the chosen
+variant with Spark (`SplatMesh` with covariance splats, `SplatSkinning` in linear-blend mode) under
+`splat_root`, and every frame (`tock`, after `figure-clip` and `figure` have written the joints) sets
+each joint's skinning matrix:
+
+    M_j = (root⁻¹ · joint_j.matrixWorld) · (root_rest⁻¹ · joint_j,rest)⁻¹
+
+The rest half comes from the bounds mesh's skin (`boneInverses[j] · splat_root.matrix`), not the live
+scene graph, because `figure` may already have applied a stored pose on the same event. Skin weights
+are rounded so each splat's four 8-bit weights sum to exactly 255 (Spark blends unnormalised; splat-lab
+measured ±0.4 % position error otherwise). `?splat=80k|40k` picks a reduced variant per client.
+
+**Spark needs three ≥ r180, which is why the client is on A-Frame 1.8** (three r184). Spark is an ES
+module and the client is classic scripts, so `index.html` has an import map that resolves `"three"` to
+`client/vendor/three-shim.js`, A-Frame's own global THREE re-exported by name (generated:
+`scripts/gen_three_shim.mjs`), so there is one three and one renderer. One `SparkRenderer` per scene,
+created by the `splat-avatar` system on first use. Vendored files: `client/vendor/README.md`.
+
 ## 10. Verification
 
 | Suite | Covers |

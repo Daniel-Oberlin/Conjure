@@ -339,7 +339,7 @@ cable, or Developer Mode / the reboot didn't take.
 4. **Live-edit while wearing it** — run the `send_patch.py` commands from Part 2 and watch them land.
 
 > ⚠️ The Quest still needs **Wi-Fi internet**: the page loads A-Frame from a public CDN
-> (`aframe.io/releases/1.5.0/aframe.min.js`). USB forwards only the page itself. To go fully offline,
+> (`aframe.io/releases/1.8.0/aframe.min.js`). USB forwards only the page itself. To go fully offline,
 > vendor A-Frame locally — not done yet.
 
 Next session: server → `adb reverse` → browser. 3A is permanent.
