@@ -9,6 +9,13 @@ avatar"):
     skeleton.json        the 55 SMPL-X joints (name, parent), `zero_pose_joints` and `rest_pose`
     avatar_80k.ply + skin_80k.bin, avatar_40k.ply + skin_40k.bin    optional reduced variants
 
+**Where avatars come from.** A local folder (`python -m conjure.splat_avatar <folder>`), or PULLED from
+Avatar Studio on another machine (`--from pop-os [name ...]`). Avatar Studio serves only its finished
+avatars, read-only, through an allow-list server on the tailnet: `GET /avatars.json` lists them
+(`[{name, lods, real_person, ...}]`), and `GET /export/<name>/<file>` serves the import files and nothing
+else. Real people's avatars (`real_person: true`) are refused unless the user passes `--real-person-ok`,
+and are then always cataloged private: their consent covers private use only.
+
 **Why a figure and not a new kind of thing.** Everything Conjure can already do to a person — pose a bone
 by name, play a captured clip, retarget a clip from another rig, grab, ground on the floor — runs on a
 glTF node tree with a humanoid map. So the import writes the avatar's SKELETON as a small GLB (the
@@ -292,6 +299,57 @@ def wanted_files(names: list[str]) -> list[str]:
     return [n for n in names if n in keep]
 
 
+#: Named Avatar Studio servers for `--from`; a full URL works too. `CONJURE_AVATAR_STUDIO_URL` overrides.
+STUDIO_SOURCES = {"pop-os": "https://pop-os.tailff2ea7.ts.net:8443"}
+
+
+def studio_url(source: str) -> str:
+    """The base URL for a `--from` value: an http(s) URL as given, else a name in STUDIO_SOURCES (the env
+    var `CONJURE_AVATAR_STUDIO_URL` wins over the table, for a server that moved)."""
+    import os
+
+    if source.startswith(("http://", "https://")):
+        return source.rstrip("/")
+    env = os.environ.get("CONJURE_AVATAR_STUDIO_URL")
+    if env:
+        return env.rstrip("/")
+    if source not in STUDIO_SOURCES:
+        raise SplatAvatarError(f"unknown source {source!r}; known: {', '.join(STUDIO_SOURCES)} (or give a URL)")
+    return STUDIO_SOURCES[source]
+
+
+def studio_files(entry: dict) -> list[str]:
+    """The files to fetch for one avatars.json entry. The server's own `files` allow-list wins, narrowed
+    to what the import reads (`wanted_files`); without one, the skeleton plus a .ply and skin per listed
+    LOD (`lods` holds suffixes: "" is the full set, "_80k" / "80k" a reduced one). LODs the import does
+    not know (e.g. "_160k") are skipped."""
+    if entry.get("files"):
+        return wanted_files(list(entry["files"]))
+    names = ["skeleton.json"]
+    for lod in entry.get("lods") or [""]:
+        v = str(lod).lstrip("_")
+        if v not in VARIANTS:
+            continue
+        suffix = f"_{v}" if v else ""
+        names += [f"avatar{suffix}.ply", f"skin{suffix}.bin"]
+    return names
+
+
+def pull_refusal(entry: dict, real_person_ok: bool) -> Optional[str]:
+    """Why an entry may not be pulled, or None. A real person's avatar needs the explicit flag."""
+    if entry.get("stage"):
+        return "is a build stage, not a finished avatar"
+    if entry.get("real_person") and not real_person_ok:
+        return "is a real person's avatar: pass --real-person-ok (it is then imported private)"
+    return None
+
+
+def pull(entry: dict, fetch) -> dict[str, bytes]:
+    """Fetch one avatar's files with `fetch(relative_path) -> bytes` (injected, so tests need no network)."""
+    name = entry["name"]
+    return {n: fetch(f"export/{name}/{n}") for n in studio_files(entry)}
+
+
 def describe(p: dict) -> str:
     """One line for the CLI: splat counts and height."""
     h = p["bbox_max"][1] - p["bbox_min"][1]
@@ -301,7 +359,8 @@ def describe(p: dict) -> str:
 
 def main(argv: Optional[list[str]] = None) -> int:
     """`python -m conjure.splat_avatar <folder> --label "…"`: send one avatar folder to the world server's
-    /library/import_splat_avatar. The server builds the figure, stores the splats and catalogs it."""
+    /library/import_splat_avatar. `--from pop-os` lists Avatar Studio's finished avatars; `--from pop-os
+    NAME …` pulls and imports those. The server builds the figure, stores the splats and catalogs it."""
     import argparse
     import base64
     import sys
@@ -312,50 +371,110 @@ def main(argv: Optional[list[str]] = None) -> int:
     from .config import DEFAULT_USER, get_settings, scope_for
 
     ap = argparse.ArgumentParser(prog="python -m conjure.splat_avatar",
-                                 description="Import a splat avatar folder (avatar.ply, skin.bin, skeleton.json) "
-                                             "into the library as a figure.")
-    ap.add_argument("folder", help="the avatar's folder, e.g. splat-lab/public/models/dress")
-    ap.add_argument("--label", help="catalog name (default: the folder name)")
+                                 description="Import a splat avatar (avatar.ply, skin.bin, skeleton.json) into "
+                                             "the library as a figure, from a folder or from Avatar Studio.")
+    ap.add_argument("targets", nargs="*",
+                    help="a folder (e.g. splat-lab/public/models/dress), or with --from the avatar names")
+    ap.add_argument("--from", dest="source", help="pull from Avatar Studio: a name (pop-os) or a URL; "
+                                                  "with no names, list what it has")
+    ap.add_argument("--label", help="catalog name (default: the folder or avatar name)")
     ap.add_argument("--notes", help="notes to record")
     ap.add_argument("--creator", help="creator to record")
     ap.add_argument("--private", action="store_true",
                     help="catalog it private to the owning agent's scope (public=0)")
+    ap.add_argument("--real-person-ok", action="store_true",
+                    help="allow pulling an avatar of a real person; it is always imported private")
     ap.add_argument("--user", default=DEFAULT_USER, help="owning user (asset scope)")
     ap.add_argument("--agent", default="builder", help="owning agent (asset scope)")
-    ap.add_argument("--dry-run", action="store_true", help="check the folder and report; write nothing")
+    ap.add_argument("--dry-run", action="store_true", help="check the files and report; write nothing")
     a = ap.parse_args(argv)
-
-    folder = Path(a.folder).expanduser()
-    if not folder.is_dir():
-        print(f"not a folder: {folder}", file=sys.stderr)
-        return 1
-    names = wanted_files(sorted(p.name for p in folder.iterdir() if p.is_file()))
-    files = {n: (folder / n).read_bytes() for n in names}
-    try:
-        p = plan(files)
-    except SplatAvatarError as exc:
-        print(f"{folder.name}: {exc}", file=sys.stderr)
-        return 1
-    print(f"{folder.name}: {describe(p)}", file=sys.stderr)
-    if a.dry_run:
-        return 0
 
     s = get_settings()
     headers = {"X-Conjure-User": a.user, "X-Conjure-Scope": scope_for(a.user, a.agent)}
-    body = {"label": a.label or folder.name, "notes": a.notes, "creator": a.creator, "public": not a.private,
-            "files": {n: base64.b64encode(b).decode() for n, b in files.items()}}
+
+    def send(name: str, files: dict[str, bytes], private: bool) -> bool:
+        try:
+            p = plan(files)
+        except SplatAvatarError as exc:
+            print(f"{name}: {exc}", file=sys.stderr)
+            return False
+        print(f"{name}: {describe(p)}{' (private)' if private else ''}", file=sys.stderr)
+        if a.dry_run:
+            return True
+        body = {"label": a.label or name, "notes": a.notes, "creator": a.creator, "public": not private,
+                "files": {n: base64.b64encode(b).decode() for n, b in files.items()}}
+        try:
+            r = httpx.post(f"{s.world_url}/library/import_splat_avatar", json=body, headers=headers,
+                           timeout=300.0)
+            r.raise_for_status()
+            out = r.json()
+        except httpx.HTTPError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return False
+        if not out.get("ok"):
+            print(f"error: {out.get('error')}", file=sys.stderr)
+            return False
+        print(f"  ✓ {name} → {out['id']}")
+        return True
+
+    if not a.source:
+        if len(a.targets) != 1:
+            ap.error("give one folder, or --from SOURCE [names]")
+        folder = Path(a.targets[0]).expanduser()
+        if not folder.is_dir():
+            print(f"not a folder: {folder}", file=sys.stderr)
+            return 1
+        names = wanted_files(sorted(p.name for p in folder.iterdir() if p.is_file()))
+        return 0 if send(folder.name, {n: (folder / n).read_bytes() for n in names}, a.private) else 1
+
     try:
-        r = httpx.post(f"{s.world_url}/library/import_splat_avatar", json=body, headers=headers, timeout=300.0)
-        r.raise_for_status()
-        out = r.json()
-    except httpx.HTTPError as exc:
-        print(f"error: {exc}", file=sys.stderr)
+        base = studio_url(a.source)
+    except SplatAvatarError as exc:
+        print(str(exc), file=sys.stderr)
         return 1
-    if not out.get("ok"):
-        print(f"error: {out.get('error')}", file=sys.stderr)
-        return 1
-    print(f"  ✓ {folder.name} → {out['id']}")
-    return 0
+    if a.label and len(a.targets) > 1:
+        ap.error("--label names one avatar; pull them one at a time to label each")
+    with httpx.Client(base_url=base, timeout=300.0) as http:
+        try:
+            r = http.get("/avatars.json")
+            r.raise_for_status()
+            listing = [e for e in r.json() if not e.get("stage")]
+        except (httpx.HTTPError, ValueError) as exc:
+            print(f"cannot list {base}: {exc}", file=sys.stderr)
+            return 1
+        if not a.targets:
+            for e in listing:
+                lods = ", ".join(str(x).lstrip("_") or "full" for x in e.get("lods") or [""])
+                flag = "  real person: private only" if e.get("real_person") else ""
+                print(f"{e['name']:<20} {lods}{flag}")
+            return 0
+        by_name = {e["name"]: e for e in listing}
+        ok = True
+        for name in a.targets:
+            entry = by_name.get(name)
+            if entry is None:
+                print(f"{name}: not among {base}'s finished avatars", file=sys.stderr)
+                ok = False
+                continue
+            why = pull_refusal(entry, a.real_person_ok)
+            if why:
+                print(f"{name}: {why}", file=sys.stderr)
+                ok = False
+                continue
+
+            def fetch(path: str) -> bytes:
+                resp = http.get(f"/{path}")
+                resp.raise_for_status()
+                return resp.content
+
+            try:
+                files = pull(entry, fetch)
+            except httpx.HTTPError as exc:
+                print(f"{name}: download failed: {exc}", file=sys.stderr)
+                ok = False
+                continue
+            ok = send(name, files, a.private or bool(entry.get("real_person"))) and ok
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

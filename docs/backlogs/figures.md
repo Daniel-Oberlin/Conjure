@@ -75,13 +75,15 @@ Built: [`specs/figures.md §9a`](../specs/figures.md). Proven in desktop Chrome 
   clips' skirt and hair chains have nothing to drive. Avatar Studio (pop-os, `~/Development/avatar-studio`)
   now exports a procedural face rig beside each avatar (`face*.bin/json`: blinks, gaze, smile, jaw). The
   importer ignores those files today; they are the obvious source if splat faces are ever driven here.
-- **Avatars come straight from Avatar Studio** (agreed 2026-12-20, not built yet): a pull. Conjure's
+- **Avatars come straight from Avatar Studio** (agreed 2026-12-20): a pull. Conjure's
   importer lists and downloads finished avatars from pop-os (`~/Development/avatar-studio`, `export/<name>/`,
   listed in `viewer/avatars.json`) over HTTP on the tailnet, with no ssh:
   `python -m conjure.splat_avatar --from pop-os [name]`. You pick the avatar; nothing runs automatically,
   since avatars get hand fixes after the build. Flagged avatars are refused without an explicit flag and are
   always private. Every avatar is non-commercial only (LHM++ and Depth-Anything-V2-Large are
-  CC-BY-NC-4.0). Waiting on Avatar Studio for the URL it serves on.
+  CC-BY-NC-4.0). The Conjure side is built (`--from`, tested against a stand-in server); the pop-os
+  allow-list server (`avatar_gen/serve_avatars.py`, tailnet serve on :8443) is not up yet, so the real
+  pull has not been run.
 - **Ray hits.** Spark's `SplatMesh` raycasts splat by splat. Nothing here has measured what the
   controller beams cost against 160k splats, or whether grab picks her by her box as for other figures.
 - **The private avatars stay out.** The kaylee-* builds in splat-lab are for private

@@ -202,7 +202,12 @@ figure. Spark draws it, inside A-Frame's own three.js. With the world server run
 
 ```bash
 python -m conjure.splat_avatar ~/Desktop/dev/splat-lab/public/models/dress --label "Dress"   # --private, --dry-run
+python -m conjure.splat_avatar --from pop-os            # list Avatar Studio's finished avatars
+python -m conjure.splat_avatar --from pop-os flowy      # pull one over the tailnet and import it
 ```
+
+`--from` pulls from Avatar Studio's read-only server on pop-os. Avatars of a real person are refused unless
+you add `--real-person-ok`, and are then always imported private.
 
 Then place it from the library like any model. `?splat=80k` (or `40k`) loads a lighter build on that
 client. In the headset, splats blend in a 16-bit buffer so skin doesn't posterise on the Quest's GPU;

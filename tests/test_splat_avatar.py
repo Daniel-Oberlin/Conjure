@@ -181,3 +181,50 @@ def test_every_asset_reference_in_one_string_is_found(srv):
         {"full": {"ply": "/assets/a.ply", "skin": "/assets/a.bin"}, "40k": {"ply": "/assets/b.ply?v=1",
                                                                            "skin": "/assets/b.bin"}})}}}]}
     assert srv._referenced_asset_ids(doc) == {"a.ply", "a.bin", "b.ply", "b.bin"}
+
+
+# ---------------------------------------------------------------------------- pulling from Avatar Studio
+
+
+def test_studio_files_follow_the_listed_lods():
+    assert sa.studio_files({"name": "dress", "lods": ["", "_80k", "_40k"]}) == [
+        "skeleton.json", "avatar.ply", "skin.bin", "avatar_80k.ply", "skin_80k.bin", "avatar_40k.ply",
+        "skin_40k.bin"]
+    assert sa.studio_files({"name": "x", "lods": ["", "40k", "_20k"]}) == [
+        "skeleton.json", "avatar.ply", "skin.bin", "avatar_40k.ply", "skin_40k.bin"]
+    assert sa.studio_files({"name": "x"}) == ["skeleton.json", "avatar.ply", "skin.bin"]
+    # the server's allow-list wins, minus files the import does not read
+    assert sa.studio_files({"name": "x", "lods": ["", "_160k"],
+                            "files": ["skeleton.json", "avatar.ply", "skin.bin", "avatar_160k.ply",
+                                      "skin_160k.bin"]}) == ["skeleton.json", "avatar.ply", "skin.bin"]
+
+
+def test_a_real_person_needs_the_flag_and_a_stage_is_never_pulled():
+    assert sa.pull_refusal({"name": "dress"}, False) is None
+    assert "real-person-ok" in sa.pull_refusal({"name": "private-avatar-1", "real_person": True}, False)
+    assert sa.pull_refusal({"name": "private-avatar-1", "real_person": True}, True) is None
+    assert "stage" in sa.pull_refusal({"name": "dress-v1", "stage": True}, True)
+
+
+def test_pull_fetches_only_the_import_files_and_they_plan():
+    folder = _folder(variants=("", "40k"))
+    asked = []
+
+    def fetch(path):
+        asked.append(path)
+        return folder[path.rsplit("/", 1)[1]]
+
+    files = sa.pull({"name": "ava", "lods": ["", "_40k"]}, fetch)
+    assert all(p.startswith("export/ava/") for p in asked) and len(asked) == 5
+    assert list(sa.plan(files)["variants"]) == ["full", "40k"]
+
+
+def test_studio_url_takes_a_url_a_name_or_the_env(monkeypatch):
+    monkeypatch.delenv("CONJURE_AVATAR_STUDIO_URL", raising=False)
+    assert sa.studio_url("https://h:8443/") == "https://h:8443"
+    assert sa.studio_url("pop-os") == sa.STUDIO_SOURCES["pop-os"]
+    monkeypatch.setenv("CONJURE_AVATAR_STUDIO_URL", "https://moved:9000")
+    assert sa.studio_url("pop-os") == "https://moved:9000"
+    monkeypatch.delenv("CONJURE_AVATAR_STUDIO_URL")
+    with pytest.raises(sa.SplatAvatarError, match="unknown source"):
+        sa.studio_url("nowhere")
