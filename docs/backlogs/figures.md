@@ -72,7 +72,14 @@ Built: [`specs/figures.md §9a`](../specs/figures.md). Proven in desktop Chrome 
   it separately (`conjure_clips.py` `jaw_track`). The avatar's map names `jaw`, so a retarget that kept it
   would move her mouth.
 - **The face, eyes and secondary bones.** SMPL-X has jaw and eyes only, so no blinks or lips, and the
-  clips' skirt and hair chains have nothing to drive.
+  clips' skirt and hair chains have nothing to drive. Avatar Studio (pop-os, `~/Development/avatar-studio`)
+  now exports a procedural face rig beside each avatar (`face*.bin/json`: blinks, gaze, smile, jaw). The
+  importer ignores those files today; they are the obvious source if splat faces are ever driven here.
+- **Avatars come straight from Avatar Studio** (agreed 2026-12-20, not built yet): a stdlib
+  `send_to_conjure.py` on pop-os POSTs `export/<name>/` to `/library/import_splat_avatar` through the
+  tailnet serve (`https://macbook.tailff2ea7.ts.net`), manually, never when an export finishes. It sends
+  `public: false` by default and refuses flagged avatars without an explicit flag. Every avatar is
+  non-commercial only (LHM++ and Depth-Anything-V2-Large are CC-BY-NC-4.0).
 - **Ray hits.** Spark's `SplatMesh` raycasts splat by splat. Nothing here has measured what the
   controller beams cost against 160k splats, or whether grab picks her by her box as for other figures.
 - **The private avatars stay out.** The kaylee-* builds in splat-lab are for private
