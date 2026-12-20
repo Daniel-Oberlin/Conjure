@@ -55,10 +55,16 @@ Built: [`specs/figures.md §9a`](../specs/figures.md). Proven in desktop Chrome 
   compare a lit model against main. `setupARButton` (conjure-client.js) exists because A-Frame 1.4–1.6
   didn't render its own Enter AR button on the Quest. 1.8 may draw one beside ours, and entering through
   it would skip `voice-link`'s hold for the mic prompt. If it shows, hide A-Frame's (`vr-mode-ui`).
-- **No float blend buffer in AR.** splat-lab found the Quest's GPU posterises hundreds of 8-bit blends per
-  pixel (blotchy, pale "shiny" skin) and fixed it by blending into a half-float target and copying once
-  (`splat-lab/src/blendbuffer.js`). That wraps the whole render, which in A-Frame means hooking the scene's
-  render call. Expect the blotches until it's ported.
+- **The float blend buffer is ported but not yet run in the headset.** `FloatBlend` in `splat-avatar.js`
+  (splat-lab's `src/blendbuffer.js`) blends in half floats and copies once. Its routing is unit-tested,
+  and on the desktop it stays out of the way (no XR, so it renders straight through). Things to check
+  on the Quest: skin smooth with it, blotchy with `?splatblend=off`; lit meshes and text unchanged
+  through the copy (sRGB marking); passthrough alpha and `?occlusion=` holes intact. Costs to measure:
+  the extra full-screen pass, and a 16-bit buffer the size of the eye buffers (~56 MB at 3664×1920),
+  allocated only while an avatar is in the world. Not copied: **depth**. The headset's layer gets a
+  cleared depth buffer while the pass is on. If the Quest browser reprojects with submitted depth,
+  walking past things may look worse with an avatar present. The copy can write `gl_FragDepth` from a depth texture if so.
+  Multiview targets skip the pass (A-Frame's `multiviewStereo` is off here).
 - **Frame rate.** splat-lab measured 30–40 fps for one avatar close up, alone. Conjure draws a room as
   well. The levers splat-lab found: the variant (`?splat=80k|40k`), render scale, Spark's
   `maxPixelRadius` and `maxStdDev`. None are exposed here yet, and there is no per-device default.
@@ -72,8 +78,9 @@ Built: [`specs/figures.md §9a`](../specs/figures.md). Proven in desktop Chrome 
 - **The private avatars stay out.** The kaylee-* builds in splat-lab are for private
   use only. If one is ever imported, use `--private`, and keep it out of public worlds (placing a
   private asset in a public world publishes it, `_ensure_referenced_public`).
-- **No JS test for `splat-avatar.js`.** The skinning maths (rest from `boneInverses`, the 255 rounding) is
-  checked by eye only. It needs Spark stubbed out of the dynamic import.
+- **The JS test covers the weight rounding and the blend pass only** (`tests/js/splat-avatar.test.js`).
+  The rest maths (rest from `boneInverses`, M_j per frame) is still checked by eye. It needs Spark stubbed
+  out of the dynamic import.
 
 ## Open — seen in the headset, not reproducible from files
 

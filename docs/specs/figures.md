@@ -1235,8 +1235,8 @@ component (variant URLs, joint order, root name) and `meta.splat`.
 
 **The client (`client/splat-avatar.js`).** On `model-loaded` it hides the GLB's geometry, loads the chosen
 variant with Spark (`SplatMesh` with covariance splats, `SplatSkinning` in linear-blend mode) under
-`splat_root`, and every frame (`tock`, after `figure-clip` and `figure` have written the joints) sets
-each joint's skinning matrix:
+`splat_root`, and every frame, just before the scene renders (after `figure-clip` and `figure` have
+written the joints in `tick`), sets each joint's skinning matrix:
 
     M_j = (root⁻¹ · joint_j.matrixWorld) · (root_rest⁻¹ · joint_j,rest)⁻¹
 
@@ -1244,6 +1244,19 @@ The rest half comes from the bounds mesh's skin (`boneInverses[j] · splat_root.
 scene graph, because `figure` may already have applied a stored pose on the same event. Skin weights
 are rounded so each splat's four 8-bit weights sum to exactly 255 (Spark blends unnormalised; splat-lab
 measured ±0.4 % position error otherwise). `?splat=80k|40k` picks a reduced variant per client.
+
+**The render hook.** While any splat avatar is live, the `splat-avatar` system wraps `renderer.render` for
+the scene's own frame (other scenes, such as env-map and cube-camera passes, go straight through).
+Two things need it. First, posing must happen before the draw: A-Frame runs `tock` after rendering, so
+posing there drew every frame with the previous frame's skeleton. Second, the **float blend buffer**
+(`FloatBlend`, ported from splat-lab `src/blendbuffer.js`). In XR, on the headset's own non-multiview
+target, the frame is rendered into a half-float target of the same size and samples, marked
+`isXRRenderTarget` with an sRGB texture so three and Spark write what they would into the headset's
+buffer. Then one full-screen copy (alpha included, so passthrough and occlusion holes survive) goes into
+the 8-bit projection layer. Blending hundreds of faint splat layers straight into RGBA8 posterises skin
+on the Quest's Adreno GPU (pale, blotchy patches; splat-lab README). The headset's depth buffer is left
+cleared while the pass is on. `?splatblend=off` (or `window.CONJURE_SPLAT_BLEND = "off"`) blends in 8
+bits, to compare. With no avatar in the world the hook is removed, and A-Frame's render is untouched.
 
 **Spark needs three ≥ r180, which is why the client is on A-Frame 1.8** (three r184). Spark is an ES
 module and the client is classic scripts, so `index.html` has an import map that resolves `"three"` to
@@ -1264,6 +1277,7 @@ created by the `splat-avatar` system on first use. Vendored files: `client/vendo
 | `tests/test_parts.py` (9), `tests/test_hands.py` (22) | the vocabulary and its ordering; the joint map, the measured side, the gate and the tip defaults |
 | `tests/test_pose_eval.py` (58) | the corpus's own predicates and scoring, with no API calls |
 | `tests/js/figure-clip.test.js` (12), `hand-rig.test.js` (17), `hands-fit.test.js` (14) | the drop rules and re-basing; the worn skeleton's arithmetic against a fake hand |
+| `tests/test_splat_avatar.py` (16), `tests/js/splat-avatar.test.js` (8) | the skeleton GLB, import, placement and gc for splat avatars; the 255 weight rounding, and where the float blend pass sends each render (straight through outside XR, float buffer then one copy inside it) |
 
 `tests/js/fixtures/figure-pose-golden.json` is **shared** by `tests/test_figures.py` and
 `tests/js/figure.test.js`. Pose resolution exists twice — in Python, which renders the verification

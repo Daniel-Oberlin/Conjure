@@ -205,7 +205,8 @@ python -m conjure.splat_avatar ~/Desktop/dev/splat-lab/public/models/dress --lab
 ```
 
 Then place it from the library like any model. `?splat=80k` (or `40k`) loads a lighter build on that
-client. Design: [figures spec §9a](./docs/specs/figures.md); open items: [figures backlog](./docs/backlogs/figures.md).
+client. In the headset, splats blend in a 16-bit buffer so skin doesn't posterise on the Quest's GPU;
+`?splatblend=off` turns that off to compare. Design: [figures spec §9a](./docs/specs/figures.md); open items: [figures backlog](./docs/backlogs/figures.md).
 
 ### Claude Code inhabiting Conjure
 
