@@ -19,6 +19,11 @@ from typing import Iterable
 
 OPEN, CLOSE = "⟦did: ", "⟧"
 _MARKER = re.compile(r"\s*⟦did:[^⟧]*⟧?")
+# A model that has read `⟦did: …⟧` lines in its history sometimes WRITES a call in the same brackets
+# instead of making it: `⟦functions.play_clip id=…, clip=…⟧`, `⟦play_clip(id=…)⟧`. Nothing runs, the
+# turn ends, and the text was spoken and shown (first seen with the builder, 2026-12-21). Caught here so
+# it is stripped like the marker, and so the director can send the model back to make the real call.
+_PSEUDO = re.compile(r"\s*⟦\s*(?:functions\.)?([A-Za-z_]\w*)(?=[\s(,]|⟧)(?<!did)[^⟧]*⟧?")
 
 # Calls that only LOOK — nothing in the world or memory changed, so nothing to remember doing.
 _READ_PREFIXES = ("list_", "get_", "search_", "query_", "describe_", "find_", "show_")
@@ -82,7 +87,17 @@ def render(text: str, actions: str) -> str:
 
 
 def strip_markers(text: str) -> str:
-    """Remove any `⟦did: …⟧` a model echoed into its own reply (an unclosed one to the end of the text)."""
+    """Remove any `⟦did: …⟧` a model echoed into its own reply (an unclosed one to the end of the text),
+    and any tool call it wrote out in those brackets instead of making (`⟦functions.play_clip …⟧`)."""
     if not text or "⟦" not in text:
         return text
-    return _MARKER.sub("", text).strip()
+    return _PSEUDO.sub("", _MARKER.sub("", text)).strip()
+
+
+def pseudo_calls(text: str, tools: Iterable[str]) -> list[str]:
+    """The tool calls a reply WROTE instead of making: `⟦functions.<tool> …⟧` / `⟦<tool>(…)⟧` naming one
+    of `tools`, each as the text written (for telling the model what it did). Empty when there are none."""
+    if not text or "⟦" not in text:
+        return []
+    known = set(tools)
+    return [m.group(0).strip() for m in _PSEUDO.finditer(_MARKER.sub("", text)) if m.group(1) in known]

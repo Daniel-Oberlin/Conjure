@@ -5953,7 +5953,29 @@ def test_a_clip_asked_for_by_a_label_two_assets_share_is_refused_not_guessed(srv
     eid = client.post("/place_cached_asset", json={"id": fig, "name": "girl"}).json()["id"]
 
     r = client.post("/figure/clip", json={"id": eid, "clip": "3_idle"}).json()
-    assert not r["ok"] and "ask by id" in r["error"] and len(r["candidates"]) == 2
+    assert not r["ok"] and "clip id" in r["error"] and len(r["candidates"]) == 2
+
+
+def test_a_shared_label_resolves_when_the_figure_it_came_from_is_named(srv, client, tmp_path):
+    """Labels repeat across figures (`1_action` is a dozen clips) and the figure a clip came from is in
+    its tags. Asked the way people and models say it, "bride 1_action", the label is not ambiguous; the
+    builder guessed `bride_1_action` and `Bride_1_action` on the first headset run and got "no clip"."""
+    fig = _import_id(client, "girl.glb", _figure_glb())
+    brides = _import_id(client, "1_action.glb", _clip_glb("1_action"))
+    janes = _import_id(client, "1_action.glb", _clip_glb("1_action", extra_bones=["Tail"]))
+    srv.library.update(brides, tags="bride")
+    srv.library.update(janes, tags="jane")
+    eid = client.post("/place_cached_asset", json={"id": fig, "name": "girl"}).json()["id"]
+
+    for asked in ("bride 1_action", "Bride_1_action", "bride's 1_action", "1_action from bride", "1_ACTION bride"):
+        r = client.post("/figure/clip", json={"id": eid, "clip": asked}).json()
+        assert r["ok"] and r["clip"] == brides, (asked, r)
+    r = client.post("/figure/clip", json={"id": eid, "clip": "jane 1_action"}).json()
+    assert r["ok"] and r["clip"] == janes
+    r = client.post("/figure/clip", json={"id": eid, "clip": "1_action"}).json()
+    assert not r["ok"] and "bride 1_action" in r["error"] and "jane" in r["error"], "says how to ask"
+    r = client.post("/figure/clip", json={"id": eid, "clip": "granny 1_action"}).json()
+    assert not r["ok"] and "no clip" in r["error"]
 
 
 def test_an_ambiguous_label_resolves_to_the_clip_that_shipped_with_THIS_figure(srv, client, tmp_path):

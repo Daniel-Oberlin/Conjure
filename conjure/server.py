@@ -5969,6 +5969,34 @@ class FigureClipRequest(BaseModel):
     force: bool = False
 
 
+def _clip_label_hits(label: str) -> list[dict]:
+    """Every animation whose label is `label`, case ignored. Empty for a label unsafe to inline."""
+    if not _safe_label(label):
+        return []
+    return library.query(f"SELECT * FROM assets WHERE kind = 'animation' AND lower(label) = "
+                         f"lower('{label}')", scope=active_scope, limit=50) or []
+
+
+def _clip_by_figure(text: str) -> list[dict]:
+    """A clip asked for the way people (and models) say it: the figure it came from plus its label —
+    "bride 1_action", "bride's 1_action", "Bride_1_action", "1_action from bride". Clip labels repeat
+    across figures (`1_action` is a dozen clips) and the figure is in the clip's `tags`, so the figure
+    word is what makes the label unambiguous. The id stays the exact form; this is for when there isn't
+    one. Returns the matching rows (normally one), or [] if no figure word and label split works."""
+    norm = re.sub(r"'s\b", "", (text or "").strip().lower())
+    norm = re.sub(r"\s+from\s+", " ", norm)
+    words = re.split(r"[\s_]+", norm)
+    for i in range(1, len(words)):
+        for fig, label in (("_".join(words[:i]), "_".join(words[i:])),     # figure first
+                           ("_".join(words[i:]), "_".join(words[:i]))):     # figure last
+            fig_keys = {fig, fig.replace("_", "-")}
+            hits = [h for h in _clip_label_hits(label)
+                    if {t.strip().lower() for t in (h.get("tags") or "").split(",")} & fig_keys]
+            if hits:
+                return hits
+    return []
+
+
 @app.post("/figure/clip")
 async def figure_clip(req: FigureClipRequest) -> dict:
     """Play a captured animation on a figure, or stop the one that is playing.
@@ -5997,9 +6025,10 @@ async def figure_clip(req: FigureClipRequest) -> dict:
 
     shipped_rows, _compat_rows, sig = _clip_rows_for(_entity_model_id(ent))
     rec = library.get(req.clip)
-    if rec is None and _safe_label(req.clip):
-        hits = library.query(f"SELECT * FROM assets WHERE kind = 'animation' AND label = '{req.clip}'",
-                             scope=active_scope, limit=50) or []
+    if rec is None and _safe_label(req.clip.replace("'", "")):
+        hits = _clip_label_hits(req.clip)
+        if not hits:
+            hits = _clip_by_figure(req.clip)          # "bride 1_action" / "Bride_1_action"
         # HER clip first. Labels repeat across captures — `10_action` is eleven different clips — but
         # asked of a particular figure the question is not ambiguous at all: it means the one that
         # shipped with her. Falling straight to "ask by id" made the label path useless for the only
@@ -6010,8 +6039,10 @@ async def figure_clip(req: FigureClipRequest) -> dict:
         if len(hits) > 1:
             # Still ambiguous, and that is not the same as absent: 400 of 524 clips appear in exactly
             # one capture, so a duplicated label means the same clip name on a different figure.
-            return {"ok": False, "error": f"{req.clip!r} matches {len(hits)} clips, none of them hers "
-                                          f"— ask by id",
+            figs = ", ".join(sorted({(h.get("tags") or "?").split(",")[0] for h in hits})[:12])
+            return {"ok": False, "error": f"{req.clip!r} matches {len(hits)} clips, none of them hers. "
+                                          f"Name the figure it comes from, e.g. 'bride {req.clip}', or "
+                                          f"pass a clip id. Figures with it: {figs}",
                     "candidates": [{"id": h["id"], "tags": h.get("tags")} for h in hits[:10]]}
         rec = hits[0] if hits else None
     if rec is None:

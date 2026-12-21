@@ -711,9 +711,10 @@ async def play_clip(id: str, clip: str, loop: bool = True, speed: Optional[float
     """Play a captured animation on a figure — a dance, an idle, a gesture.
 
     Ask `list_clips` first unless the user named a clip you already know exists. A clip is identified by
-    its label ("3_idle") or its asset id; if a label belongs to more than one clip this refuses and
-    lists them, because the same clip name turns up on different figures and picking one at random plays
-    the wrong body.
+    its asset id, its label ("3_idle"), or the figure it came from plus its label ("bride 1_action") —
+    labels repeat across figures, so when the user names a figure ("the bride's first action"), pass
+    "<figure> <label>" and never invent a combined name like "bride_action". If a bare label belongs to
+    more than one clip this refuses and names the figures that have it; ask again with one of them.
 
     A clip plays on any figure, not only the one it shipped with. Same rig, it binds directly; a
     different rig, it is REWRITTEN for her first — both skeletons mapped through a canonical humanoid
