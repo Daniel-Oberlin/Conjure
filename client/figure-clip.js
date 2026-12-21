@@ -297,10 +297,16 @@
         if (armed) return;
         armed = true;
         log("voice waiting for a gesture (" + why + ")");
+        // In the headset there are no DOM gestures at all: a trigger or a pinch is an XR `select` on the
+        // session, never a pointerdown, so a voice armed only on the window waited for ever (heard on the
+        // first splat-avatar run, 2026-12-21: she moved, no sound). The browser counts an XR select as
+        // user activation, so resuming from it works.
+        var xs = scene.xrSession || null;
         var once = function () {
           ["pointerdown", "keydown", "touchstart"].forEach(function (ev) {
             window.removeEventListener(ev, once, true);
           });
+          if (xs) ["selectstart", "squeezestart"].forEach(function (ev) { xs.removeEventListener(ev, once); });
           armed = false;
           if (self._media !== media) return;          // the clip changed while we waited
           if (ctx && ctx.state === "suspended") ctx.resume().catch(function () {});
@@ -311,6 +317,7 @@
         ["pointerdown", "keydown", "touchstart"].forEach(function (ev) {
           window.addEventListener(ev, once, true);
         });
+        if (xs) ["selectstart", "squeezestart"].forEach(function (ev) { xs.addEventListener(ev, once); });
       };
 
       var begin = function () {
