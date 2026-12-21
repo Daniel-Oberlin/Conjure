@@ -30,7 +30,10 @@
              scene-environment
              voice-link
              renderer="foveationLevel: 0"
-             webxr="optionalFeatures: plane-detection, mesh-detection, hit-test, anchors, depth-sensing, hand-tracking, local-floor">
+             webxr="optionalFeatures: plane-detection, mesh-detection, hit-test, anchors, hand-tracking, local-floor">
+      <!-- NOT depth-sensing. Nothing here uses it (full occlusion is shelved, docs/decisions.md §19), and on
+           three r184 asking for it is not harmless: three then draws the sensor's noisy depth under the
+           scene (virtual walls on real walls z-fight with it) and stops clearing the frame. -->
       <!-- foveationLevel: 0 disables fixed foveated rendering (A-Frame's default is 1 = MAX), which
            renders the periphery at reduced resolution → the fuzzy/moiré edge bands on fine geometry
            (grid, surface edges). 0 = full-res everywhere (more GPU — dial up to ~0.3 if frames drop).

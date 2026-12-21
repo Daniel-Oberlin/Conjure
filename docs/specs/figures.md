@@ -1235,7 +1235,10 @@ on the tailnet (`STUDIO_SOURCES`, overridable with `CONJURE_AVATAR_STUDIO_URL`):
 lists the finished avatars as `[{name, lods, real_person, stage}]`, and `GET /export/<name>/<file>`
 serves only the import files for the listed LODs. With no names it lists them. A `real_person` entry
 is refused without `--real-person-ok` and is always cataloged `public: false`; a `stage` entry is never
-pulled. Placing it is `place_cached_asset` like any model, which adds the `splat-avatar`
+pulled. A real person's avatar carries `attributes.real_person` (set from that flag, or `--real-person`
+for a local folder). Nothing may publish it: `place_cached_asset` refuses it in a public world, both
+visibility routes refuse to make a world that holds it public, and the public-uses-public publishers
+skip it. Placing it is `place_cached_asset` like any model, which adds the `splat-avatar`
 component (variant URLs, joint order, root name) and `meta.splat`.
 
 **The client (`client/splat-avatar.js`).** On `model-loaded` it hides the GLB's geometry, loads the chosen
@@ -1282,7 +1285,7 @@ created by the `splat-avatar` system on first use. Vendored files: `client/vendo
 | `tests/test_parts.py` (9), `tests/test_hands.py` (22) | the vocabulary and its ordering; the joint map, the measured side, the gate and the tip defaults |
 | `tests/test_pose_eval.py` (58) | the corpus's own predicates and scoring, with no API calls |
 | `tests/js/figure-clip.test.js` (12), `hand-rig.test.js` (17), `hands-fit.test.js` (14) | the drop rules and re-basing; the worn skeleton's arithmetic against a fake hand |
-| `tests/test_splat_avatar.py` (20), `tests/js/splat-avatar.test.js` (8) | the skeleton GLB, import, placement and gc for splat avatars, and the pull from Avatar Studio (LOD files, the real-person refusal, source URLs); the 255 weight rounding, and where the float blend pass sends each render (straight through outside XR, float buffer then one copy inside it) |
+| `tests/test_splat_avatar.py` (23), `tests/js/splat-avatar.test.js` (9) | the skeleton GLB, import, placement and gc for splat avatars, and the pull from Avatar Studio (LOD files, the real-person refusal, source URLs); a real person's avatar is never published (import, placement, visibility); the blend buffer is cleared every frame; the 255 weight rounding, and where the float blend pass sends each render (straight through outside XR, float buffer then one copy inside it) |
 
 `tests/js/fixtures/figure-pose-golden.json` is **shared** by `tests/test_figures.py` and
 `tests/js/figure.test.js`. Pose resolution exists twice — in Python, which renders the verification

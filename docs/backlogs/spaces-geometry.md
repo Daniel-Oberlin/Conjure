@@ -366,7 +366,8 @@ turn your head and pops when you translate. This is diagnosed, not suspected:
 **The only clean symptom-fix** would be giving the compositor per-pixel depth or motion vectors so a
 dropped frame reprojects translation correctly. Native Quest gets this via Application SpaceWarp
 (`XR_FB_space_warp`); in WebXR it is very likely not exposed — default WebXR is colour-only, and the
-`depth-sensing` we already request is real-world depth for occlusion, not reprojection. The only maybe
+`depth-sensing` we used to request was real-world depth for occlusion, not reprojection (no longer
+requested since 2026-12-21; decisions §19). The only maybe
 is the WebXR Layers API with a depth attachment, *if* Oculus Browser consumes it for reprojection.
 **Undocumented and unverified — verify before promising it.**
 

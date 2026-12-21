@@ -72,6 +72,10 @@ function fakeRenderer({ presenting = true, target = null } = {}) {
     getRenderTarget() { return this.current; },
     setRenderTarget(t) { this.current = t; calls.push(["target", t && t.label]); },
     setViewport() {}, setScissorTest() {},
+    clearColor: 0x1a2233, clearAlpha: 1,
+    getClearColor(c) { return c.set(this.clearColor); }, getClearAlpha() { return this.clearAlpha; },
+    setClearColor(c, a) { this.clearColor = typeof c === "number" ? c : c.getHex(); this.clearAlpha = a; },
+    clear() { calls.push(["clear", this.current && this.current.label, this.clearColor, this.clearAlpha]); },
     render(scene, camera) { calls.push(["render", scene.label || "quad", this.current && this.current.label, this.xr.enabled]); },
   };
   return r;
@@ -158,4 +162,21 @@ test("the pass can be handed the renderer's original render (the scene hook does
   const fb = new FloatBlend(r);
   fb.render(scene, camera, function (s, c) { seen.push(s.label || "quad"); return orig.call(this, s, c); });
   assert.deepEqual(seen, ["scene", "quad"]);
+});
+
+test("the float buffer is cleared to transparent every frame, whatever three's own clear does", () => {
+  // three skips its clear while XR depth sensing is on; an uncleared buffer keeps every past frame.
+  const xr = xrTarget();
+  const r = fakeRenderer({ target: xr });
+  const fb = new FloatBlend(r);
+  fb.render(scene, camera);
+  fb.render(scene, camera);
+  const seq = r.calls.filter((c) => c[0] === "clear" || (c[0] === "render" && c[1] === "scene"));
+  assert.deepEqual(seq.map((c) => c[0]), ["clear", "render", "clear", "render"], "a clear before each scene render");
+  const clear = seq[0];
+  assert.notEqual(clear[1], "xr", "the float buffer is what gets cleared");
+  assert.equal(clear[2], 0x000000);
+  assert.equal(clear[3], 0, "to transparent, so passthrough shows where nothing draws");
+  assert.equal(r.clearColor, 0x1a2233, "the renderer's own clear colour is put back");
+  assert.equal(r.clearAlpha, 1);
 });

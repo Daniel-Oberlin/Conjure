@@ -142,6 +142,45 @@ def test_private_import_is_private(srv, client):
     assert srv.library.get(out["id"])["public"] == 0
 
 
+def _session_public(srv, public):
+    sid = srv.active_sid
+    meta = srv.sessions.load_meta(srv.active_scope, sid) if srv.sessions.exists(srv.active_scope, sid) else {}
+    meta["public"] = public
+    srv.sessions.save_meta(srv.active_scope, sid, meta)
+
+
+def test_a_real_persons_avatar_is_private_and_flagged_whatever_the_request_says(srv, client):
+    out = _import(client, _folder(), public=True, real_person=True)
+    row = srv.library.get(out["id"])
+    assert row["public"] == 0
+    assert json.loads(row["attributes"])["real_person"] is True
+
+
+def test_a_real_persons_avatar_is_never_placed_in_a_public_world(srv, client):
+    # The live failure (2026-12-21): placing her in a public world PUBLISHED her (public-uses-public).
+    _session_public(srv, True)
+    aid = _import(client, _folder(), real_person=True)["id"]
+    r = client.post("/place_cached_asset", json={"id": aid, "name": "her"}).json()
+    assert r["ok"] is False and "real person" in r["error"]
+    assert srv.library.get(aid)["public"] == 0
+    assert all(e["id"] != "her" for e in client.get("/world").json()["entities"])
+
+
+def test_a_world_holding_a_real_person_cannot_go_public(srv, client):
+    _session_public(srv, False)
+    aid = _import(client, _folder(), real_person=True)["id"]
+    assert client.post("/place_cached_asset", json={"id": aid, "name": "her"}).json()["ok"]
+    scope = srv.active_scope
+    for route in ("/worlds/visibility", "/session/visibility"):
+        r = client.post(route, json={"public": True, "scope": scope, "session": srv.active_sid}).json()
+        assert r["ok"] is False and "real person" in r["error"], route
+    assert srv._active_public() is False
+    assert srv.library.get(aid)["public"] == 0
+    # and nothing that publishes a world's assets publishes her
+    assert srv._publish_world_assets(srv.store.doc, scope.split("/", 1)[0]) == []
+    assert srv._ensure_referenced_public(aid) is None
+
+
 def test_a_broken_folder_is_refused_by_the_server(srv, client):
     files = _folder()
     files.pop("skin.bin")

@@ -55,6 +55,12 @@ Built: [`specs/figures.md §9a`](../specs/figures.md). Proven in desktop Chrome 
   compare a lit model against main. `setupARButton` (conjure-client.js) exists because A-Frame 1.4–1.6
   didn't render its own Enter AR button on the Quest. 1.8 may draw one beside ours, and entering through
   it would skip `voice-link`'s hold for the mic prompt. If it shows, hide A-Frame's (`vr-mode-ui`).
+- **The float blend buffer smeared on its first headset run (2026-12-21), fixed but not re-run.** Placing an
+  avatar left every past frame in the buffer: trails, and blue outlines filling the view. The cause was
+  `depth-sensing` in the page's optional features. On three r184, an active depth-sensing session makes
+  three skip its own clear (`_renderBackground = false`). It also draws the sensor's depth under the
+  scene, which is what put interference patterns on the walls before any avatar was placed. The page no
+  longer asks for depth sensing, and `FloatBlend` clears its buffer itself.
 - **The float blend buffer is ported but not yet run in the headset.** `FloatBlend` in `splat-avatar.js`
   (splat-lab's `src/blendbuffer.js`) blends in half floats and copies once. Its routing is unit-tested,
   and on the desktop it stays out of the way (no XR, so it renders straight through). Things to check
@@ -86,9 +92,17 @@ Built: [`specs/figures.md §9a`](../specs/figures.md). Proven in desktop Chrome 
   pull has not been run.
 - **Ray hits.** Spark's `SplatMesh` raycasts splat by splat. Nothing here has measured what the
   controller beams cost against 160k splats, or whether grab picks her by her box as for other figures.
-- **The private avatars stay out.** The kaylee-* builds in splat-lab are for private
-  use only. If one is ever imported, use `--private`, and keep it out of public worlds (placing a
-  private asset in a public world publishes it, `_ensure_referenced_public`).
+- **Real people's avatars are guarded, but only on the paths that were found** (2026-12-21). On the first
+  headset run, a flagged avatar was placed in a public world, and public-uses-public PUBLISHED it. Then
+  a request to remove it was answered without a tool call, so it stayed in the world. It was removed and set
+  private by hand. Since then, `attributes.real_person` (set at import: `--from` passes Avatar Studio's
+  flag; local folders take `--real-person`) means:
+  - `place_cached_asset` refuses her in a public world;
+  - both visibility routes refuse to make a world holding her public;
+  - `_ensure_referenced_public` and `_publish_world_assets` skip her.
+
+  Not covered: other paths that copy an entity or its asset reference (world copy or merge, visiting
+  another user's session). Sweep those before anyone else uses this server.
 - **The JS test covers the weight rounding and the blend pass only** (`tests/js/splat-avatar.test.js`).
   The rest maths (rest from `boneInverses`, M_j per frame) is still checked by eye. It needs Spark stubbed
   out of the dynamic import.

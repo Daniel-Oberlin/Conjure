@@ -287,6 +287,7 @@
     this.enabled = true;
     this.rt = null;
     this.used = false;             // last frame went through the float buffer (for probes and the log)
+    this._cc = new THREE.Color();
     this.quadScene = new THREE.Scene();
     this.quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
     this.mat = new THREE.ShaderMaterial({
@@ -318,6 +319,14 @@
           + (xrTarget.samples ? ", " + xrTarget.samples + "× MSAA" : ""));
     }
     r.setRenderTarget(this.rt);
+    // Clear it ourselves. three skips its own clear in some XR states (with depth sensing on, it leaves
+    // the frame to the sensor's depth pass), and the headset's buffer survives that but this one would
+    // keep every past frame: trails that fill the view.
+    r.getClearColor(this._cc);
+    var ca = r.getClearAlpha();
+    r.setClearColor(0x000000, 0);
+    r.clear(true, true, true);
+    r.setClearColor(this._cc, ca);
     render.call(r, scene, camera);
     this.mat.uniforms.tex.value = this.rt.texture;
     r.xr.enabled = false;                       // a plain full-screen copy, not a stereo render

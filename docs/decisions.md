@@ -474,6 +474,14 @@ every pass needs a headset round trip; (2) environment depth is low-res and roug
 edges are inherently blocky and shimmering, unlike the sharp hand mesh; (3) hands are already covered
 sharply by `hands`, so full's marginal value is only *moving real things* — people, pets, held objects.
 
+**Addendum (2026-12-21): stop requesting it.** The page kept `depth-sensing` in its optional features, which
+was harmless while three ignored the Quest's format. A-Frame 1.8 carries three r184, which accepts that
+format, so `hasDepthSensing()` went true on the first headset run. three then drew the sensor's noisy depth
+into the depth buffer, inside the scene pass. Virtual walls sit exactly on the real ones, so they z-fought
+with it: interference patterns over every wall. three also skipped its colour clear, which made the
+splat avatars' float blend buffer keep every past frame. Depth sensing is no longer requested. Bring it
+back only together with `full` occlusion, and with a clear of our own.
+
 **Cheaper alternative recorded:** render the `mesh-detection` captured space mesh (walls + furniture) as
 depth-only occluders — sharp, stable, no depth sensor, but static only. Pairs well with `hands`. A better
 next step than `full` if static-furniture occlusion is the goal. See

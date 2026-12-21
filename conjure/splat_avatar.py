@@ -384,6 +384,8 @@ def main(argv: Optional[list[str]] = None) -> int:
                     help="catalog it private to the owning agent's scope (public=0)")
     ap.add_argument("--real-person-ok", action="store_true",
                     help="allow pulling an avatar of a real person; it is always imported private")
+    ap.add_argument("--real-person", action="store_true",
+                    help="a local folder that is a real person's avatar: imported private, never publishable")
     ap.add_argument("--user", default=DEFAULT_USER, help="owning user (asset scope)")
     ap.add_argument("--agent", default="builder", help="owning agent (asset scope)")
     ap.add_argument("--dry-run", action="store_true", help="check the files and report; write nothing")
@@ -392,7 +394,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     s = get_settings()
     headers = {"X-Conjure-User": a.user, "X-Conjure-Scope": scope_for(a.user, a.agent)}
 
-    def send(name: str, files: dict[str, bytes], private: bool) -> bool:
+    def send(name: str, files: dict[str, bytes], private: bool, real_person: bool = False) -> bool:
         try:
             p = plan(files)
         except SplatAvatarError as exc:
@@ -402,7 +404,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         if a.dry_run:
             return True
         body = {"label": a.label or name, "notes": a.notes, "creator": a.creator, "public": not private,
-                "files": {n: base64.b64encode(b).decode() for n, b in files.items()}}
+                "real_person": real_person, "files": {n: base64.b64encode(b).decode() for n, b in files.items()}}
         try:
             r = httpx.post(f"{s.world_url}/library/import_splat_avatar", json=body, headers=headers,
                            timeout=300.0)
@@ -425,7 +427,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             print(f"not a folder: {folder}", file=sys.stderr)
             return 1
         names = wanted_files(sorted(p.name for p in folder.iterdir() if p.is_file()))
-        return 0 if send(folder.name, {n: (folder / n).read_bytes() for n in names}, a.private) else 1
+        return 0 if send(folder.name, {n: (folder / n).read_bytes() for n in names},
+                         a.private or a.real_person, a.real_person) else 1
 
     try:
         base = studio_url(a.source)
@@ -473,7 +476,8 @@ def main(argv: Optional[list[str]] = None) -> int:
                 print(f"{name}: download failed: {exc}", file=sys.stderr)
                 ok = False
                 continue
-            ok = send(name, files, a.private or bool(entry.get("real_person"))) and ok
+            real = bool(entry.get("real_person"))
+            ok = send(name, files, a.private or real, real) and ok
     return 0 if ok else 1
 
 

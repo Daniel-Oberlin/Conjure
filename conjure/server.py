@@ -1469,6 +1469,28 @@ def _inherit_visibility(asset_id: str) -> dict:
     return {"public": 1 if _active_public() else 0}       # inherits the SESSION's visibility (§8.2)
 
 
+def _is_real_person(rec: Optional[dict]) -> bool:
+    """A catalog row for an avatar of a REAL person (`attributes.real_person`, set at import). Their consent
+    covers private use only, so nothing may ever publish one: not placing it in a public world, not
+    making its world public (docs/specs/figures.md §9a)."""
+    if not rec:
+        return False
+    try:
+        return bool(json.loads(rec.get("attributes") or "{}").get("real_person"))
+    except (TypeError, ValueError):
+        return False
+
+
+def _real_people_in(doc: dict) -> list[str]:
+    """Labels of the real-person avatars a world doc references: a world holding one may not go public."""
+    out = []
+    for aid in _referenced_asset_ids(doc):
+        rec = library.get(aid)
+        if _is_real_person(rec):
+            out.append(rec.get("label") or aid)
+    return sorted(out)
+
+
 def _ensure_referenced_public(asset_id: str) -> Optional[str]:
     """Public-uses-public invariant (specs/spaces.md §5): a public world may reference only public
     assets, so a visitor can load the whole scene. Placing one of YOUR OWN private assets into a public
@@ -1478,6 +1500,8 @@ def _ensure_referenced_public(asset_id: str) -> Optional[str]:
         return None                                   # private session ⇒ anything goes
     rec = library.get(asset_id)
     owner = active_scope.split("/", 1)[0]
+    if _is_real_person(rec):
+        return None                                   # never published (placement refuses it upstream)
     if rec and not rec.get("public", 1) and (rec.get("scope") or "").split("/", 1)[0] == owner:
         library.update(asset_id, public=True)
         return f"Note: published your private asset '{rec.get('label') or asset_id}' so it stays visible " \
@@ -1523,6 +1547,8 @@ def _publish_world_assets(doc: dict, owner: str) -> list[str]:
     published = []
     for aid in _referenced_asset_ids(doc):
         rec = library.get(aid)
+        if _is_real_person(rec):
+            continue                                  # never published; the visibility routes refuse first
         if rec and not rec.get("public", 1) and (rec.get("scope") or "").split("/", 1)[0] == owner:
             library.update(aid, public=True)
             published.append(rec.get("label") or aid)
@@ -2361,6 +2387,11 @@ async def session_visibility(req: SessionVisibilityRequest) -> dict:
     sid = _resolve_sid(req.scope, req.session) if req.session else sessions.get_active(req.scope)
     if not sid or not sessions.exists(req.scope, sid):
         return {"ok": False, "error": f"no session {req.session!r} in {req.scope}"}
+    if req.public and req.scope == active_scope and sid == active_sid and store is not None:
+        people = _real_people_in(store.doc)
+        if people:
+            return {"ok": False, "error": f"this world holds an avatar of a real person ({', '.join(people)}), "
+                    "for private use only; remove it before making the world public"}
     meta = sessions.load_meta(req.scope, sid)
     meta["public"] = req.public
     sessions.save_meta(req.scope, sid, meta)
@@ -2914,6 +2945,12 @@ async def worlds_visibility(req: WorldVisibilityRequest) -> dict:
         if not sessions.exists(req.scope, sid):
             return {"ok": False, "error": f"no session to change visibility for in {req.scope}"}
         owner = req.scope.split("/", 1)[0]
+        if req.public and req.scope == active_scope and store is not None:
+            people = _real_people_in(store.doc)
+            if people:
+                return {"ok": False, "error": f"this world holds an avatar of a real person "
+                        f"({', '.join(people)}), for private use only; remove it before making the world "
+                        "public"}
         meta = sessions.load_meta(req.scope, sid)
         meta["public"] = req.public
         sessions.save_meta(req.scope, sid, meta)
@@ -4500,6 +4537,10 @@ async def place_cached_asset(req: PlaceCachedAssetRequest) -> dict:
                 "use place_image (images) or set_skybox (skyboxes)"}
     if not (ASSET_CACHE / req.id).exists():
         return {"ok": False, "error": f"bytes for {req.id!r} are missing from the cache"}
+    if _is_real_person(rec) and _active_public():
+        return {"ok": False, "error": f"'{rec['label']}' is an avatar of a real person, for private use "
+                "only, and this world is public. Make the world private first (set_world_visibility), "
+                "then place it."}
     attrs = _refresh_model_attrs(req.id, json.loads(rec["attributes"] or "{}"))
     eid = req.name or f"ent_asset_{uuid4().hex[:6]}"
     pos = req.position or [0.0, 0.0, -3.0]
@@ -4745,6 +4786,7 @@ class ImportSplatAvatarRequest(BaseModel):
     notes: Optional[str] = None
     creator: Optional[str] = None
     public: bool = True
+    real_person: bool = False        # an avatar of a real person: always private, never published
 
 
 @app.post("/library/import_splat_avatar")
@@ -4775,12 +4817,14 @@ async def library_import_splat_avatar(req: ImportSplatAvatarRequest) -> dict:
     if model is None or not model.attributes.get("rigged") or not model.attributes.get("humanoid"):
         return {"ok": False, "error": "the skeleton GLB did not import as a figure"}
     attributes = {**model.attributes, "splat": splat_avatar.splat_attributes(stored, p)}
+    if req.real_person:
+        attributes["real_person"] = True
     asset_id = register_asset(p["glb"], kind="model", ext=".glb", label=req.label, attributes=attributes,
                               creator=req.creator, params={"source": "import", "splat": True})
     extra: dict = {}
     if req.notes:
         extra["notes"] = req.notes
-    if not req.public:
+    if not req.public or req.real_person:
         extra["public"] = 0
     if extra:
         library.upsert(asset_id, **extra)
