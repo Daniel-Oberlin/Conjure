@@ -1259,6 +1259,13 @@ scene graph, because `figure` may already have applied a stored pose on the same
 are rounded so each splat's four 8-bit weights sum to exactly 255 (Spark blends unnormalised; splat-lab
 measured ±0.4 % position error otherwise). `?splat=80k|40k` picks a reduced variant per client.
 
+**A still avatar costs no skinning.** `pose()` sends Spark a joint's matrix only when it changed since
+the last frame (`stashIfMoved`), and calls `skinning.updateBones()` only if one did. That call marks the
+whole SplatMesh changed, and Spark then re-skins all ~160k splats and re-sorts them. Made every frame,
+it cost a still avatar exactly what an animating one costs. The matrices are relative to `splat_root`,
+so moving or grabbing the whole figure changes none of them. Measured in Chrome: still, 0 Spark updates
+in 30 frames; one joint turning, one per frame.
+
 **The render hook.** While any splat avatar is live, the `splat-avatar` system wraps `renderer.render` for
 the scene's own frame (other scenes, such as env-map and cube-camera passes, go straight through).
 Two things need it. First, posing must happen before the draw: A-Frame runs `tock` after rendering, so
@@ -1291,7 +1298,7 @@ created by the `splat-avatar` system on first use. Vendored files: `client/vendo
 | `tests/test_parts.py` (9), `tests/test_hands.py` (22) | the vocabulary and its ordering; the joint map, the measured side, the gate and the tip defaults |
 | `tests/test_pose_eval.py` (58) | the corpus's own predicates and scoring, with no API calls |
 | `tests/js/figure-clip.test.js` (12), `hand-rig.test.js` (17), `hands-fit.test.js` (14) | the drop rules and re-basing; the worn skeleton's arithmetic against a fake hand |
-| `tests/test_splat_avatar.py` (23), `tests/js/splat-avatar.test.js` (9) | the skeleton GLB, import, placement and gc for splat avatars, and the pull from Avatar Studio (LOD files, the real-person refusal, source URLs); a real person's avatar is never published (import, placement, visibility); the blend buffer is cleared every frame; the 255 weight rounding, and where the float blend pass sends each render (straight through outside XR, float buffer then one copy inside it) |
+| `tests/test_splat_avatar.py` (23), `tests/js/splat-avatar.test.js` (10) | the skeleton GLB, import, placement and gc for splat avatars, and the pull from Avatar Studio (LOD files, the real-person refusal, source URLs); a real person's avatar is never published (import, placement, visibility); the blend buffer is cleared every frame; a still bone is not re-sent; the 255 weight rounding, and where the float blend pass sends each render (straight through outside XR, float buffer then one copy inside it) |
 
 `tests/js/fixtures/figure-pose-golden.json` is **shared** by `tests/test_figures.py` and
 `tests/js/figure.test.js`. Pose resolution exists twice — in Python, which renders the verification

@@ -11,7 +11,7 @@ global.window = { AFRAME: { components: {}, systems: {},
                             registerComponent(n, d) { this.components[n] = d; },
                             registerSystem(n, d) { this.systems[n] = d; } } };
 global.AFRAME = global.window.AFRAME;
-const { FloatBlend, writeSkin } = require("../../client/splat-avatar.js");
+const { FloatBlend, writeSkin, stashIfMoved } = require("../../client/splat-avatar.js");
 
 // ---- writeSkin ------------------------------------------------------------------------------------------
 
@@ -179,4 +179,17 @@ test("the float buffer is cleared to transparent every frame, whatever three's o
   assert.equal(clear[3], 0, "to transparent, so passthrough shows where nothing draws");
   assert.equal(r.clearColor, 0x1a2233, "the renderer's own clear colour is put back");
   assert.equal(r.clearAlpha, 1);
+});
+
+test("a still bone is not re-sent: Spark re-skins and re-sorts every splat when told bones changed", () => {
+  const stash = new Float32Array(2 * 16);
+  const a = new THREE.Matrix4().makeRotationY(0.3).setPosition(0.1, 1.2, 0).elements;
+  const b = new THREE.Matrix4().makeTranslation(0, 0.5, 0).elements;
+  assert.equal(stashIfMoved(stash, 0, a), true, "the first frame always counts");
+  assert.equal(stashIfMoved(stash, 1, b), true);
+  assert.equal(stashIfMoved(stash, 0, a.slice()), false, "same matrix next frame: nothing to send");
+  assert.equal(stashIfMoved(stash, 1, b.slice()), false);
+  const a2 = a.slice(); a2[13] += 0.001;
+  assert.equal(stashIfMoved(stash, 0, a2), true, "a millimetre is a move");
+  assert.equal(stashIfMoved(stash, 0, a2.slice()), false, "and is remembered");
 });

@@ -28,7 +28,7 @@
 // With no avatar in the world, renderer.render is A-Frame's own and nothing here costs a frame.
 (function () {
   "use strict";
-  if (typeof module !== "undefined" && module.exports) module.exports = { FloatBlend: FloatBlend, writeSkin: writeSkin };
+  if (typeof module !== "undefined" && module.exports) module.exports = { FloatBlend: FloatBlend, writeSkin: writeSkin, stashIfMoved: stashIfMoved };
   if (!window.AFRAME) return;
   if (AFRAME.components["splat-avatar"]) return;
 
@@ -151,6 +151,7 @@
       this._ready = false;
       this._m = new THREE.Matrix4();
       this._rootInv = new THREE.Matrix4();
+      this._last = null;           // last bone matrices sent to Spark, 16 floats per joint (stashIfMoved)
       this._onModel = this._setup.bind(this);
       this.el.addEventListener("model-loaded", this._onModel);
     },
@@ -258,11 +259,20 @@
       var root = this.root, joints = this.joints, rest = this.rest, m = this._m, sk = this.skinning;
       root.updateWorldMatrix(true, true);           // clips and poses wrote locals this frame
       this._rootInv.copy(root.matrixWorld).invert();
+      if (!this._last) this._last = new Float32Array(joints.length * 16);
+      var moved = false;
       for (var j = 0; j < joints.length; j++) {
         m.multiplyMatrices(this._rootInv, joints[j].matrixWorld).multiply(rest[j]);
-        sk.setBoneMatrix(j, m);
+        if (stashIfMoved(this._last, j, m.elements)) {
+          sk.setBoneMatrix(j, m);
+          moved = true;
+        }
       }
-      sk.updateBones();
+      // ONLY when a bone moved. `updateBones` marks the whole SplatMesh changed, and Spark then re-skins
+      // every splat and re-sorts them all: calling it every frame made a still avatar cost exactly what
+      // an animating one does. The matrices are relative to the root, so moving or grabbing her whole
+      // (the entity) changes none of them and Spark just draws the same splats elsewhere.
+      if (moved) sk.updateBones();
     },
   });
 
@@ -343,6 +353,17 @@
     if (this.rt) this.rt.dispose();
     this.rt = null;
   };
+
+  // Copy joint `j`'s matrix (16 floats) into `stash` if it differs from what is there; true if it did.
+  // The first call always counts as moved (the stash starts at zeros, which no rigid matrix is).
+  function stashIfMoved(stash, j, el) {
+    var o = j * 16, moved = false;
+    for (var k = 0; k < 16; k++) {
+      if (stash[o + k] !== Math.fround(el[k])) { moved = true; break; }
+    }
+    if (moved) for (var i = 0; i < 16; i++) stash[o + i] = el[i];
+    return moved;
+  }
 
   // skin.bin: N×4 uint16 joint indices, then N×4 float32 weights. Spark packs each slot as
   // (bone << 8) | weight, weight in 8 bits, and blends the bone matrices UNNORMALISED — so the four 8-bit
