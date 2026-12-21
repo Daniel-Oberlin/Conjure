@@ -201,6 +201,31 @@ over a very long session (a second-level roll-up — companion plan §17.1 idea 
 **Backlog on join.** A connecting client is replayed the **whole** transcript. At some length that wants
 a last-N bound, which affects what a late joiner sees.
 
+**Past tool calls replayed as real tool calls (option 2 of three, 2026-12-21).** The model learns what a
+turn did from a one-line text summary (`actions`). Plan
+[`actions-out-of-voice`](../plans/actions-out-of-voice.md) moves that line out of the model's own voice.
+This is the faithful version: replay each past call in the provider's native form, assistant
+`tool_calls` plus `tool` results for OpenAI, `tool_use` / `tool_result` blocks for Anthropic,
+`function_call` / `function_response` parts for Gemini. The model then sees its history exactly as it
+made it, and nothing in its own replies looks like a call written as text.
+- **What it costs.** The transcript stores the summary line, not the calls, so it would have to store
+  each call's arguments and a bounded result. The history renderer becomes per-provider instead of one
+  `_messages`. History gets longer, and the cap (`history_cap`) exists because a long history degrades
+  tool use. Results would need to be clipped hard, or only the last N turns replayed in full.
+- **When to do it.** Only if the plan's change still leaves models copying calls into text (its §5
+  measures this), or if a model's reasoning visibly suffers from the one-line summary.
+
+**The builder on Claude (option 3 of three, 2026-12-21).** The builder currently runs on gpt-4.1 (the
+default `CONJURE_OPENAI_DIRECTOR_MODEL`). On the first splat-avatar run it wrote three tool calls as
+text instead of making them, two in OpenAI's own internal syntax (`functions.play_clip …`,
+`multi_tool_use.parallel …`). Claude, from Anthropic, doesn't do that. Switching is configuration, not
+code: `llm claude` in any client, or the builder's `llms` priority. Two things block it:
+- **The Anthropic account.** The log's last Anthropic call, 2026-11-03, failed on "credit balance is
+  too low".
+- **A comparison worth making first.** After the plan above lands, run the same session on both models
+  and count the leaks and the "Done" without a tool call (see "Director claims a surface restyle is done
+  without calling the tool" below), so the choice rests on numbers.
+
 ## Agent state
 
 **Agent-wide state is built** (`scope: agent`, [specs/agents.md §7.4](../specs/agents.md)), per user per
