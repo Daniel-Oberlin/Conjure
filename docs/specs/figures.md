@@ -622,6 +622,12 @@ when no shipped clip matches does the endpoint fall back to refusing and listing
 outright made the label path useless for the only caller that has one, since an asset id is not
 something a person says out loud.
 
+**A label also resolves by the figure it came from.** A clip's `tags` name its source figure, so
+"bride 1_action" picks the bride's `1_action` out of a dozen. `Bride_1_action`, "bride's 1_action"
+and "1_action from bride" resolve the same way, and labels match regardless of case (`_clip_by_figure`).
+A bare label that is still ambiguous is refused with the figures that have it and how to ask, not with
+"ask by id".
+
 **The voice is part of the clip, and the tool surface has to SAY so.** On device the director
 answered *"I don't have a way to add audio/sound to the scene — there's no audio tool available to me"*
 while Barbie's voice was already playing: the capability existed, and nothing a director reads
