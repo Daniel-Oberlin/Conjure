@@ -746,19 +746,6 @@ class Director:
             execute_tool=execute,
             emit=emit,
         )
-        # A call WRITTEN instead of made (`⟦functions.play_clip …⟧`): nothing ran, and the person is left
-        # waiting for an action that never comes. Send the model back once to make it. One retry only —
-        # a model that writes it again is reported as is, not looped (see conjure/actions.py `_PSEUDO`).
-        written = actions_mod.pseudo_calls(final, (t.name for t in self._tools))
-        if written:
-            await self._log(f"{who}/tool", f"WROTE instead of calling: {written[0]} — sent back to call it")
-            nudge = (f"(system note, not from {speaker or 'the user'}) Your reply wrote a tool call as text "
-                     f"instead of calling it: {written[0]} — writing it does nothing, and nothing happened. "
-                     "Make the call now with the tool itself, then answer in one short sentence.")
-            retry_history = history + [Turn("user", text, by=speaker),
-                                       Turn("assistant", actions_mod.strip_markers(final) or "…")]
-            final = await llm.run_turn(system=system, history=retry_history, user_text=nudge,
-                                       tools=self._tools, execute_tool=execute, emit=emit)
         self.transcript.append(Turn("user", text, by=speaker, ts=said))   # attribute the turn to who spoke
         final = actions_mod.strip_markers(final)
         self.transcript.append(Turn("assistant", final, ts=clock.stamp(),   # no LLM attribution (switch invisible)

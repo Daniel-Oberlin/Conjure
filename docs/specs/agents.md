@@ -430,13 +430,6 @@ guard against imitation: `actions.strip_markers` removes any copy a model writes
 in the Director (streamed chunks and the stored final) and again in `speech.for_speech` — because a
 bracketed note would otherwise reach a TTS engine that reads `[…]` as a speech tag.
 
-**A call written instead of made.** The marker taught at least one model the wrong lesson: it sometimes
-wrote `⟦functions.play_clip id=…, clip=…⟧` in its reply instead of calling the tool. Nothing ran, and
-the turn ended. `strip_markers` removes those too. When the written call names one of the agent's own
-tools (`actions.pseudo_calls`), the Director sends the model back once with a system note ("you wrote a
-tool call as text… make the call now") and keeps the reply that follows the real call. It retries once
-only: a model that writes it again is answered with the stripped text, not looped.
-
 **The rolling summary — `{summary}`.** The cap used to drop the head outright. Now, for an agent whose
 prompt references `{summary}` (opt-in by reference — no placeholder, no call), turns that fall out of
 the window are **folded** into a running summary:
