@@ -11,7 +11,7 @@ global.window = { AFRAME: { components: {}, systems: {},
                             registerComponent(n, d) { this.components[n] = d; },
                             registerSystem(n, d) { this.systems[n] = d; } } };
 global.AFRAME = global.window.AFRAME;
-const { FloatBlend, writeSkin, stashIfMoved } = require("../../client/splat-avatar.js");
+const { FloatBlend, writeSkin, stashIfMoved, tightExtent } = require("../../client/splat-avatar.js");
 
 // ---- writeSkin ------------------------------------------------------------------------------------------
 
@@ -192,4 +192,34 @@ test("a still bone is not re-sent: Spark re-skins and re-sorts every splat when 
   const a2 = a.slice(); a2[13] += 0.001;
   assert.equal(stashIfMoved(stash, 0, a2), true, "a millimetre is a move");
   assert.equal(stashIfMoved(stash, 0, a2.slice()), false, "and is remembered");
+});
+
+// ---- tightExtent ----------------------------------------------------------------------------------------
+
+const fs = require("node:fs");
+const path = require("node:path");
+
+test("each splat's quad ends where its Gaussian falls below minAlpha, and the program is cached apart", () => {
+  const mat = { vertexShader: "void main() {\n    adjustedStdDev = maxStdDev;\n}", needsUpdate: false };
+  assert.strictEqual(tightExtent(mat), true);
+  assert.strictEqual(mat.needsUpdate, true);
+  const shader = { vertexShader: mat.vertexShader };
+  mat.onBeforeCompile(shader);
+  assert.match(shader.vertexShader, /adjustedStdDev = min\(maxStdDev, sqrt\(max\(0\.0, 2\.0 \* log\(rgba\.a \/ minAlpha\)\)\)\)/);
+  assert.match(mat.customProgramCacheKey(), /tight-extent/);
+  // r² = 2·ln(α/minAlpha): at that radius the fragment shader's α·exp(-r²/2) is exactly minAlpha.
+  const minAlpha = 1 / 255, a = 0.05, r2 = 2 * Math.log(a / minAlpha);
+  assert.ok(Math.abs(a * Math.exp(-0.5 * r2) - minAlpha) < 1e-12);
+});
+
+test("a shader without the line it hangs on is left alone", () => {
+  const mat = { vertexShader: "void main() {}", needsUpdate: false };
+  assert.strictEqual(tightExtent(mat), false);
+  assert.strictEqual(mat.onBeforeCompile, undefined);
+  assert.strictEqual(mat.needsUpdate, false);
+});
+
+test("the vendored Spark still has the line the extent patch hangs on", () => {
+  const src = fs.readFileSync(path.join(__dirname, "../../client/vendor/spark/spark.module.min.js"), "utf8");
+  assert.ok(src.includes("adjustedStdDev = maxStdDev;"), "Spark upgrade: re-find the splat extent in its vertex shader");
 });

@@ -28,7 +28,8 @@
 // With no avatar in the world, renderer.render is A-Frame's own and nothing here costs a frame.
 (function () {
   "use strict";
-  if (typeof module !== "undefined" && module.exports) module.exports = { FloatBlend: FloatBlend, writeSkin: writeSkin, stashIfMoved: stashIfMoved };
+  if (typeof module !== "undefined" && module.exports) module.exports = { FloatBlend: FloatBlend, writeSkin: writeSkin, stashIfMoved: stashIfMoved,
+                                                                           tightExtent: tightExtent };
   if (!window.AFRAME) return;
   if (AFRAME.components["splat-avatar"]) return;
 
@@ -123,8 +124,10 @@
       this._spark = import(SPARK_URL).then(function (m) {
         var sc = self.el;
         var go = function () {
-          self.renderer = new m.SparkRenderer({ renderer: sc.renderer, covSplats: true, accumExtSplats: true });
+          self.renderer = new m.SparkRenderer({ renderer: sc.renderer, covSplats: true, accumExtSplats: true,
+                                                minAlpha: MIN_ALPHA });
           self.renderer.name = "spark-renderer";
+          if (!tightExtent(self.renderer.material)) log("Spark's vertex shader changed: splats drawn at full extent");
           sc.object3D.add(self.renderer);
           log("Spark ready (three r" + THREE.REVISION + ")");
           return m;
@@ -356,6 +359,36 @@
 
   // Copy joint `j`'s matrix (16 floats) into `stash` if it differs from what is there; true if it did.
   // The first call always counts as moved (the stash starts at zeros, which no rigid matrix is).
+  // What a splat costs close up is fill: at 30 cm she shades ~137 fragments for every pixel on screen
+  // (measured, docs/specs/figures.md §9a), and the Quest's GPU runs out long before the vertex work does.
+  // Two cuts, both from BDViewer's renderer (the bar for static splats):
+  //  - MIN_ALPHA 1/255, the cutoff 3D Gaussian splatting trains with. Spark's default, 0.5/255, draws
+  //    tails the training never saw; dropping them moves no pixel by more than a trace.
+  //  - each splat's quad ends where its own Gaussian falls below MIN_ALPHA, not at Spark's fixed 2.83σ for
+  //    every splat: r² = 2·ln(α / MIN_ALPHA). The fragment shader discards everything beyond that anyway, so
+  //    the image is identical; only the work to discard it goes. Splats above α 1 (Spark's "thick" ones)
+  //    keep Spark's own extent. Spark folds an anti-alias blur into α after this, which only lowers α, so
+  //    the cut stays conservative.
+  var MIN_ALPHA = 1 / 255;
+  var EXTENT_ANCHOR = "adjustedStdDev = maxStdDev;";
+  var EXTENT_PATCH = EXTENT_ANCHOR +
+    "\n    if (rgba.a <= 1.0) { adjustedStdDev = min(maxStdDev, sqrt(max(0.0, 2.0 * log(rgba.a / minAlpha)))); }";
+
+  // Patches the splat material's vertex shader (a material hook, so the vendored Spark stays untouched).
+  // False if Spark's shader no longer has the line it hangs on: the splats then draw as before.
+  function tightExtent(material) {
+    if (!material || !material.vertexShader || material.vertexShader.indexOf(EXTENT_ANCHOR) < 0) return false;
+    var prior = material.onBeforeCompile;
+    material.onBeforeCompile = function (shader, renderer) {
+      if (prior) prior.call(this, shader, renderer);
+      shader.vertexShader = shader.vertexShader.replace(EXTENT_ANCHOR, EXTENT_PATCH);
+    };
+    var key = material.customProgramCacheKey;
+    material.customProgramCacheKey = function () { return (key ? key.call(this) : "") + "|tight-extent"; };
+    material.needsUpdate = true;
+    return true;
+  }
+
   function stashIfMoved(stash, j, el) {
     var o = j * 16, moved = false;
     for (var k = 0; k < 16; k++) {

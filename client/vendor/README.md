@@ -11,3 +11,6 @@ Loaded by `index.html` through its import map, so the ES modules here resolve `"
 A-Frame itself still comes from the CDN (`aframe.io/releases/1.8.0`). Spark needs three ≥ r180, which is
 why the client is on A-Frame 1.8. When A-Frame moves, regenerate the shim and replace `Pass.js` from the
 same three revision.
+
+When Spark moves, check `client/splat-avatar.js` `tightExtent`: it patches Spark's splat vertex shader at
+the line `adjustedStdDev = maxStdDev;` (`tests/js/splat-avatar.test.js` fails if that line is gone).

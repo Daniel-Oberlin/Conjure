@@ -1266,6 +1266,25 @@ it cost a still avatar exactly what an animating one costs. The matrices are rel
 so moving or grabbing the whole figure changes none of them. Measured in Chrome: still, 0 Spark updates
 in 30 frames; one joint turning, one per frame.
 
+**What a splat costs close up is fill.** At 30 cm from her chest the splats shade ~137 fragments for every
+pixel of a Retina window, and ~96 of them blend; at 1 m, ~27. The Quest's GPU runs out of fill long before
+anything else, which is why she is choppy close up and worse as she fills more of the view. Two cuts, from
+BDViewer's renderer (the reference for static splats, reverse-engineered in `~/Desktop/dev/rea/bdviewer`):
+- `minAlpha` 1/255, the cutoff 3D Gaussian splatting trains with, instead of Spark's 0.5/255.
+- each splat's quad ends where its own Gaussian falls below `minAlpha` (r² = 2·ln(α/minAlpha)) instead of
+  at Spark's fixed 2.83σ. The fragment shader discards everything past that radius anyway, so this costs
+  no pixel; it only stops the work of discarding them. It is a material hook on Spark's vertex shader
+  (`tightExtent`), so the vendored Spark is untouched. If an upgrade drops the line it hangs on, the
+  splats draw at full extent, the console says so and a test fails.
+
+Measured on the live page, counting fragments in a float buffer: at 30 cm 137 → 110 shaded (−20%), at
+50 cm 75 → 60, at 1 m 27 → 23. The extent alone is pixel-identical (≤0.4/255). The 1/255 cutoff moves 2% of
+pixels by more than 2/255, none visibly. Not taken: `minAlpha` 2/255 (BDViewer's own: −30%, but it
+visibly thins the tails these avatars were trained with) and a `maxPixelRadius` cap (256 saves nothing,
+128 saves 5% and changes 1.4M pixels). What is left is pixel count: `--foveation` in the headset, and
+render scale, which has no control yet. BDViewer's other advantages (a GPU sort every frame, SpaceWarp,
+eye-tracked foveation) are not reachable from WebXR.
+
 **The render hook.** While any splat avatar is live, the `splat-avatar` system wraps `renderer.render` for
 the scene's own frame (other scenes, such as env-map and cube-camera passes, go straight through).
 Two things need it. First, posing must happen before the draw: A-Frame runs `tock` after rendering, so
@@ -1298,7 +1317,7 @@ created by the `splat-avatar` system on first use. Vendored files: `client/vendo
 | `tests/test_parts.py` (9), `tests/test_hands.py` (22) | the vocabulary and its ordering; the joint map, the measured side, the gate and the tip defaults |
 | `tests/test_pose_eval.py` (58) | the corpus's own predicates and scoring, with no API calls |
 | `tests/js/figure-clip.test.js` (12), `hand-rig.test.js` (17), `hands-fit.test.js` (14) | the drop rules and re-basing; the worn skeleton's arithmetic against a fake hand |
-| `tests/test_splat_avatar.py` (23), `tests/js/splat-avatar.test.js` (10) | the skeleton GLB, import, placement and gc for splat avatars, and the pull from Avatar Studio (LOD files, the real-person refusal, source URLs); a real person's avatar is never published (import, placement, visibility); the blend buffer is cleared every frame; a still bone is not re-sent; the 255 weight rounding, and where the float blend pass sends each render (straight through outside XR, float buffer then one copy inside it) |
+| `tests/test_splat_avatar.py` (23), `tests/js/splat-avatar.test.js` (13) | the skeleton GLB, import, placement and gc for splat avatars, and the pull from Avatar Studio (LOD files, the real-person refusal, source URLs); a real person's avatar is never published (import, placement, visibility); the blend buffer is cleared every frame; a still bone is not re-sent; each splat's quad is cut where its Gaussian falls below minAlpha, and the vendored Spark still has the line that hangs on; the 255 weight rounding, and where the float blend pass sends each render (straight through outside XR, float buffer then one copy inside it) |
 
 `tests/js/fixtures/figure-pose-golden.json` is **shared** by `tests/test_figures.py` and
 `tests/js/figure.test.js`. Pose resolution exists twice — in Python, which renders the verification
