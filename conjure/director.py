@@ -751,10 +751,12 @@ class Director:
         # a model that writes it again is reported as is, not looped (see conjure/actions.py `_PSEUDO`).
         written = actions_mod.pseudo_calls(final, (t.name for t in self._tools))
         if written:
-            await self._log(f"{who}/tool", f"WROTE instead of calling: {written[0]} — sent back to call it")
-            nudge = (f"(system note, not from {speaker or 'the user'}) Your reply wrote a tool call as text "
-                     f"instead of calling it: {written[0]} — writing it does nothing, and nothing happened. "
-                     "Make the call now with the tool itself, then answer in one short sentence.")
+            names = ", ".join(written)
+            await self._log(f"{who}/tool", f"WROTE instead of calling: {names} — sent back to call it")
+            nudge = (f"(system note, not from {speaker or 'the user'}) Your reply wrote tool calls as text "
+                     f"instead of calling them ({names}). Writing a call does nothing, and nothing "
+                     "happened. Make the calls now with the tools themselves, then answer in one short "
+                     "sentence.")
             retry_history = history + [Turn("user", text, by=speaker),
                                        Turn("assistant", actions_mod.strip_markers(final) or "…")]
             final = await llm.run_turn(system=system, history=retry_history, user_text=nudge,

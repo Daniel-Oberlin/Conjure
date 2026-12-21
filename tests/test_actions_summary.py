@@ -228,11 +228,20 @@ def test_a_summary_that_outran_its_transcript_is_ignored_on_load(tmp_path):
 
 
 def test_a_call_written_in_the_markers_brackets_is_found_and_stripped():
-    tools = ["play_clip", "list_clips"]
+    tools = ["play_clip", "list_clips", "show_annotations", "show_edges"]
     text = "I'll animate her.\n\n⟦functions.play_clip id=ent_asset_1b688e, clip=bride_1_action⟧"
-    assert actions.pseudo_calls(text, tools) == ["⟦functions.play_clip id=ent_asset_1b688e, clip=bride_1_action⟧"]
+    assert actions.pseudo_calls(text, tools) == ["play_clip"]
     assert actions.strip_markers(text) == "I'll animate her."
-    assert actions.pseudo_calls("ok ⟦play_clip(id=x)⟧", tools) == ["⟦play_clip(id=x)⟧"]
+    assert actions.pseudo_calls("ok ⟦play_clip(id=x)⟧", tools) == ["play_clip"]
     assert actions.pseudo_calls("Done. ⟦did: play_clip(clip=x)⟧", tools) == [], "the history marker is not a call"
     assert actions.pseudo_calls("a ⟦some_other x⟧", tools) == [], "only a tool the agent has"
     assert actions.strip_markers("Sure ⟦functions.list_clips id=e, all=tr") == "Sure", "unclosed, to the end"
+
+
+def test_openais_parallel_wrapper_written_as_text_yields_every_call_in_it():
+    # Verbatim from the builder on gpt-4.1 (2026-12-21).
+    text = (" \n⟦multi_tool_use.parallel\ntool_uses=[\n"
+            '  {recipient_name:"functions.show_annotations",parameters:{on:false}},\n'
+            '  {recipient_name:"functions.show_edges",parameters:{on:false}}\n]⟧')
+    assert actions.pseudo_calls(text, ["show_annotations", "show_edges"]) == ["show_annotations", "show_edges"]
+    assert actions.strip_markers(text) == ""

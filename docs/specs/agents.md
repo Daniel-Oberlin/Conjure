@@ -430,10 +430,12 @@ guard against imitation: `actions.strip_markers` removes any copy a model writes
 in the Director (streamed chunks and the stored final) and again in `speech.for_speech` — because a
 bracketed note would otherwise reach a TTS engine that reads `[…]` as a speech tag.
 
-**A call written instead of made.** The marker taught at least one model the wrong lesson: it sometimes
-wrote `⟦functions.play_clip id=…, clip=…⟧` in its reply instead of calling the tool. Nothing ran, and
-the turn ended. `strip_markers` removes those too. When the written call names one of the agent's own
-tools (`actions.pseudo_calls`), the Director sends the model back once with a system note ("you wrote a
+**A call written instead of made.** The marker taught at least one model the wrong lesson: gpt-4.1
+sometimes wrote its own internal call syntax into the reply instead of calling the tool, in the
+marker's brackets: `⟦functions.play_clip id=…, clip=…⟧` for one call, or
+`⟦multi_tool_use.parallel tool_uses=[{recipient_name:"functions.show_edges", …}]⟧` for several. Nothing ran, and
+the turn ended. `strip_markers` removes any bracketed block that is not `⟦did:`. When a written call names one or more
+of the agent's own tools (`actions.pseudo_calls` reads every `functions.<name>` in the block), the Director sends the model back once with a system note ("you wrote a
 tool call as text… make the call now") and keeps the reply that follows the real call. It retries once
 only: a model that writes it again is answered with the stripped text, not looped.
 

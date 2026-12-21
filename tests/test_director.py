@@ -658,7 +658,7 @@ async def test_a_call_written_as_text_is_sent_back_once_and_then_made():
     assert d._session.calls[-1] == ("play_clip", {"id": "ent_1", "clip": "bride 1_action"}), "the call was made"
     assert len(llm.seen) == 2
     nudge = llm.seen[1]["user_text"]
-    assert "wrote a tool call as text" in nudge and "play_clip" in nudge
+    assert "wrote tool calls as text" in nudge and "play_clip" in nudge
     # the transcript holds ONE exchange: the person's words and the reply that followed the real call
     assert [(t.speaker, t.text) for t in d.transcript] == [
         ("user", "animate her with the bride's first action"), ("assistant", "She's animating.")]

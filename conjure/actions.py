@@ -20,10 +20,16 @@ from typing import Iterable
 OPEN, CLOSE = "⟦did: ", "⟧"
 _MARKER = re.compile(r"\s*⟦did:[^⟧]*⟧?")
 # A model that has read `⟦did: …⟧` lines in its history sometimes WRITES a call in the same brackets
-# instead of making it: `⟦functions.play_clip id=…, clip=…⟧`, `⟦play_clip(id=…)⟧`. Nothing runs, the
-# turn ends, and the text was spoken and shown (first seen with the builder, 2026-12-21). Caught here so
-# it is stripped like the marker, and so the director can send the model back to make the real call.
-_PSEUDO = re.compile(r"\s*⟦\s*(?:functions\.)?([A-Za-z_]\w*)(?=[\s(,]|⟧)(?<!did)[^⟧]*⟧?")
+# instead of making it, and nothing runs (first seen with the builder on gpt-4.1, 2026-12-21). Two shapes
+# so far, both OpenAI's internal call syntax leaking into the text:
+#     ⟦functions.play_clip id=…, clip=…⟧                          one call
+#     ⟦multi_tool_use.parallel tool_uses=[{recipient_name:"functions.show_edges", …}, …]⟧   several
+# So any bracketed block that is not our own `⟦did:` marker is treated as a written call: stripped like
+# the marker, and its tool names (`functions.<name>`, or a leading `<name>(`) handed to the director so
+# it can send the model back to make the real calls.
+_BLOCK = re.compile(r"\s*⟦(?!\s*did:)[^⟧]*⟧?")
+_NAMED = re.compile(r"functions\.([A-Za-z_]\w*)")
+_LEADING = re.compile(r"⟦\s*([A-Za-z_]\w*)\s*[(\s⟧]")
 
 # Calls that only LOOK — nothing in the world or memory changed, so nothing to remember doing.
 _READ_PREFIXES = ("list_", "get_", "search_", "query_", "describe_", "find_", "show_")
@@ -91,13 +97,20 @@ def strip_markers(text: str) -> str:
     and any tool call it wrote out in those brackets instead of making (`⟦functions.play_clip …⟧`)."""
     if not text or "⟦" not in text:
         return text
-    return _PSEUDO.sub("", _MARKER.sub("", text)).strip()
+    return _BLOCK.sub("", _MARKER.sub("", text)).strip()
 
 
 def pseudo_calls(text: str, tools: Iterable[str]) -> list[str]:
-    """The tool calls a reply WROTE instead of making: `⟦functions.<tool> …⟧` / `⟦<tool>(…)⟧` naming one
-    of `tools`, each as the text written (for telling the model what it did). Empty when there are none."""
+    """The tool calls a reply WROTE instead of making, as the names of the agent's own `tools` they
+    name, in order and without repeats (`⟦functions.play_clip …⟧` → ["play_clip"]; a
+    `multi_tool_use.parallel` block → every `functions.<name>` in it). Empty when there are none."""
     if not text or "⟦" not in text:
         return []
-    known = set(tools)
-    return [m.group(0).strip() for m in _PSEUDO.finditer(_MARKER.sub("", text)) if m.group(1) in known]
+    known, out = set(tools), []
+    for m in _BLOCK.finditer(_MARKER.sub("", text)):
+        block = m.group(0).strip()
+        names = _NAMED.findall(block) or _LEADING.findall(block + "⟧")
+        for n in names:
+            if n in known and n not in out:
+                out.append(n)
+    return out
