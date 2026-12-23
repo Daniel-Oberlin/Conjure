@@ -935,3 +935,22 @@ the room work as for any content.
 - **A new asset kind for avatars**: every figure path would need to learn it. As a model whose
   `attributes.splat` names its parts, it is a figure everywhere and a splat avatar only in the client.
 
+### 38. A native Quest client: which engine? — ✅ RESOLVED
+**Choice:** A second client, beside the web one, built on **Unity 6 + URP + the Meta XR SDK**. It subscribes to the
+same world server and renders the same world document. The web client stays and is maintained indefinitely
+([plans/native-quest.md](./plans/native-quest.md)). Chosen by Daniel, 2026-12-23.
+
+**Why:** splat-lab measured what WebXR can't do: Application SpaceWarp (half-rate rendering, frames filled in by
+the compositor), a GPU sort, and compositor sharpening. Those took a 625k-splat avatar from choppy to smooth at
+full resolution. Unity with Meta's SDK has the most complete Quest feature set out of the box: SpaceWarp in URP,
+shared spatial anchors, colocation, MRUK room data, environment depth, hand tracking, spatial audio. It also has
+runtime glTF, skinning, blendshapes, audio and text. And it is the native engine of the first full-quality
+content (the Enterprise ships: Standard shading, a baked reflection probe, ASTC textures).
+
+**Rejected:**
+- **Custom C++ (growing splat-lab):** the best splat performance and full control, but glTF, PBR, skinning,
+  animation, text, UI, audio and anchors would all be ours to write.
+- **Godot 4 with Meta's OpenXR vendors plugin:** open source and lighter, but its SpaceWarp and anchor-sharing
+  support is younger and less proven.
+- **Replacing the web client:** Daniel wants both, indefinitely. The world document stays the one contract.
+

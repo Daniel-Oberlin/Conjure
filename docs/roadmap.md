@@ -133,6 +133,12 @@ with something you can actually experience on the Quest.
   rudder pedals plugged into the Mac.*
 - Multi-user occupancy: driver has motion authority; passengers ride along (vision §12).
 
+## Native Quest client (alongside the web client) — 🔴 PLANNED
+- A Unity 6 + URP + Meta XR SDK client of the same servers and world document (decision #38,
+  [plans/native-quest.md](./plans/native-quest.md)): SpaceWarp throughout, the splat-lab splat renderer,
+  later shared spatial anchors, and room for full-quality content (the Enterprise ships, last). The web client stays.
+  *Milestone (phase 0): an entity added by voice appears in both the browser and the native app.*
+
 ## Later / optional
 - Desktop preview polish, richer comfort/locomotion, performance autotuning, more modules.
 
