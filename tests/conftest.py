@@ -170,11 +170,18 @@ def srv(tmp_path, monkeypatch):
     # (friendly ids are derived from the surface id now — no counter to reset)
     server.clients.clear()
     server.gaze.clear()
+    server._gaze_xr.clear()
     return server
 
 
 @pytest.fixture
 def client(srv):
+    """Entered, so every websocket a test opens shares ONE event loop, as under uvicorn. Un-entered, each
+    `websocket_connect` got its own loop on its own thread, and a broadcast from one socket's handler into
+    another's queue could miss the wake-up of a loop asleep in select: a receive that hung forever, about
+    one run in fifteen for a three-socket test. (Entering also runs the lifespan: the autosave loop, and a
+    save on exit into the fixture's temp data.)"""
     from fastapi.testclient import TestClient
 
-    return TestClient(srv.app)
+    with TestClient(srv.app) as c:
+        yield c

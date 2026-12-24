@@ -1985,7 +1985,6 @@ def test_one_user_on_two_clients_is_two_avatars_and_the_headset_is_the_gaze(srv,
             tab.send_json({"type": "presence", "pose": {"p": [0, 1.6, 9], "q": [0, 0, 0, 1]}})
             bob.receive_json()
             assert gaze_z() == 9.0                                  # …then the tab is all there is
-        leave = None
     assert "daniel" not in srv.gaze and "daniel" not in srv._gaze_xr
 
 
