@@ -1562,8 +1562,15 @@
     // directly rather than reading world-root's (now identity) matrix. Falls back to the raw camera pose
     // before registration / on desktop (no capture) — where scene space is already the shared frame.
     var rc = sc.components && sc.components["space-capture"];
+    // In a VOID world #world-root is parked at T⁻¹ with the user's frameDelta D on top (_updateWorldFrame), so
+    // the world frame is (D·T⁻¹)⁻¹ = T·D⁻¹ from scene space: read it off #world-root. T alone would leave the
+    // head off by D once `grab`'s void mode has slid or turned the world, and "in front of me" with it.
+    var wr = isVoidWorld && document.getElementById("world-root");
+    if (wr && wr.object3D) wr.object3D.updateWorldMatrix(true, false);
     var m = (rc && rc._haveT && rc._Tmat)
-      ? new THREE.Matrix4().multiplyMatrices(rc._Tmat, cam.matrixWorld)   // F_track camera pose → F_ref
+      ? (wr && wr.object3D
+          ? new THREE.Matrix4().copy(wr.object3D.matrixWorld).invert().multiply(cam.matrixWorld)
+          : new THREE.Matrix4().multiplyMatrices(rc._Tmat, cam.matrixWorld))   // F_track camera pose → F_ref
       : cam.matrixWorld;
     m.decompose(p, q, s);
     var msg = { type: "presence", pose: { p: [p.x, p.y, p.z], q: [q.x, q.y, q.z, q.w] } };

@@ -546,6 +546,10 @@ me" and `view_relative` read). A client in an immersive session says so (`xr: tr
 client's last presence (`GAZE_XR_HOLD`) the same user's non-XR clients don't move the gaze, so the
 headset wins over a tab left open on a desk, and the tab takes over once the headset goes quiet.
 
+The pose is in the shared frame: the registration T applied to the camera, and in a void world the inverse of
+`#world-root` (T·D⁻¹, D being `grab`'s void-mode slide and turn), so the head stays where the world is after
+someone has moved it.
+
 Each client renders the *others* as a vertical box on the floor (square footprint, side 2·R) plus a
 sphere of radius R at the head, the sphere floating a few cm above the box — R ≈ 0.13 m, gap ≈ 0.03 m,
 both tunable.
