@@ -1943,8 +1943,50 @@ def test_presence_relayed_to_others_and_leave_on_disconnect(srv, client):
             ws1.send_json({"type": "presence", "pose": {"p": [1, 1.6, 2], "q": [0, 0, 0, 1]}})
             m = ws2.receive_json()                                  # relayed to the OTHER client, tagged
             assert m["type"] == "presence" and m["user"] == "daniel" and m["pose"]["p"] == [1, 1.6, 2]
+            daniel = m["client"]                                    # …with the connection it came from
+            ws2.send_json({"type": "presence", "pose": {"p": [0, 1.6, 0], "q": [0, 0, 0, 1]}})
+            bob = ws1.receive_json()["client"]
+            assert daniel and bob and daniel != bob
         leave = ws1.receive_json()                                  # bob disconnected → his avatar drops
-        assert leave["type"] == "presence_leave" and leave["user"] == "bob"
+        assert leave["type"] == "presence_leave" and leave["user"] == "bob" and leave["client"] == bob
+
+
+def test_presence_relays_the_plane_relative_head_anchor(srv, client):
+    """spaces-geometry §5.5: avatars stream as plane-relative anchors, re-solved on each receiver's walls.
+    The relay used to drop the anchor, so every avatar fell back to the shared-frame pose."""
+    anchor = {"floor": {"id": "real_floor_1", "offset": 1.6}, "walls": [{"id": "real_wall_1", "offset": 2.0}]}
+    with client.websocket_connect("/ws?user=daniel") as ws1:
+        ws1.receive_json()
+        with client.websocket_connect("/ws?user=bob") as ws2:
+            ws2.receive_json()
+            ws1.send_json({"type": "presence", "pose": {"p": [1, 1.6, 2], "q": [0, 0, 0, 1]}, "anchor": anchor})
+            assert ws2.receive_json()["anchor"] == anchor
+            ws1.send_json({"type": "presence", "pose": {"p": [1, 1.6, 2], "q": [0, 0, 0, 1]}, "anchor": "junk"})
+            assert "anchor" not in ws2.receive_json()
+
+
+def test_one_user_on_two_clients_is_two_avatars_and_the_headset_is_the_gaze(srv, client):
+    """A browser tab and a headset of the same user: each its own avatar for the others, and the one in XR
+    is where the user is looking ("in front of me"), however often the tab reports its camera."""
+    import time as _t
+    def gaze_z():
+        return srv.gaze["daniel"]["origin"][2]
+    with client.websocket_connect("/ws?user=daniel") as tab, client.websocket_connect("/ws?user=daniel") as headset:
+        tab.receive_json(); headset.receive_json()
+        with client.websocket_connect("/ws?user=bob") as bob:
+            bob.receive_json()
+            headset.send_json({"type": "presence", "pose": {"p": [0, 1.6, 5], "q": [0, 0, 0, 1]}, "xr": True})
+            a = bob.receive_json()
+            tab.send_json({"type": "presence", "pose": {"p": [0, 1.6, 9], "q": [0, 0, 0, 1]}})
+            b = bob.receive_json()
+            assert a["user"] == b["user"] == "daniel" and a["client"] != b["client"]
+            assert gaze_z() == 5.0                                  # the tab didn't take the gaze
+            srv._gaze_xr["daniel"] -= srv.GAZE_XR_HOLD               # the headset went quiet
+            tab.send_json({"type": "presence", "pose": {"p": [0, 1.6, 9], "q": [0, 0, 0, 1]}})
+            bob.receive_json()
+            assert gaze_z() == 9.0                                  # …then the tab is all there is
+        leave = None
+    assert "daniel" not in srv.gaze and "daniel" not in srv._gaze_xr
 
 
 def test_presence_relays_a_participant_body_as_an_orb_only(srv, client):

@@ -451,6 +451,8 @@ standing: "dict[str, str]" = {}          # user → the FLOOR surface id they ar
 gaze: "dict[str, dict]" = {}             # user → {"origin","forward","right","up"} in the reference frame,
                                          # from presence — where each headset is looking. May also carry
                                          # "anchor" (plane-relative head anchor) for the §7b seed-solve.
+_gaze_xr: "dict[str, float]" = {}       # user → when a client of theirs in XR last sent presence (monotonic)
+GAZE_XR_HOLD = 2.0                       # seconds an XR client's gaze outranks the same user's other clients
 _POLY_DIR = Path(settings.poly_pizza_dir).expanduser() if settings.poly_pizza_dir else None
 if _POLY_DIR and not _POLY_DIR.is_dir():
     _POLY_DIR = None                                   # absent is normal (no collection) — not an error
@@ -6758,7 +6760,8 @@ async def ws(websocket: WebSocket) -> None:
     owner = active_scope.split("/", 1)[0]                          # = the live session's owner (§8.2)
     public = _active_public()                                     # visibility lives on the SESSION now
     joined = (user == owner) or public
-    if joined:
+    cid = uuid4().hex[:8]                                        # this connection: one user may have several
+    if joined:                                                   # (a browser and a headset), each its own avatar
         clients[websocket] = user                                # joined → gets the world + broadcasts
         await websocket.send_json(_snapshot_msg())
     else:
@@ -6800,12 +6803,20 @@ async def ws(websocket: WebSocket) -> None:
                 if g:
                     if msg.get("anchor"):                        # §7b: keep the plane-relative head anchor so
                         g["anchor"] = msg["anchor"]              # view_relative can solve it against the seed
-                    gaze[user] = g                               # remember where this user is looking
+                    # Where this user is looking. With a browser tab and a headset both open, the headset is
+                    # the user: a client in XR says so, and for GAZE_XR_HOLD after it, a non-XR one is ignored.
+                    now = time.monotonic()
+                    if msg.get("xr"):
+                        _gaze_xr[user] = now
+                    if msg.get("xr") or now - _gaze_xr.get(user, -GAZE_XR_HOLD) >= GAZE_XR_HOLD:
+                        gaze[user] = g
                 if msg.get("floor"):                         # which ROOM this user is standing in, by
                     _stand(user, msg["floor"])                   # the floor they are over (they cannot know
                 elif "floor" in msg:                             # the room id; the room record does)
                     _stand(user, None)                           # null = over no floor it knows
-                out = {"type": "presence", "user": user, "pose": pose}
+                out = {"type": "presence", "user": user, "client": cid, "pose": pose}
+                if isinstance(msg.get("anchor"), dict):          # plane-relative head (spaces-geometry §5.5):
+                    out["anchor"] = msg["anchor"]                # each receiver re-solves it on its own walls
                 if msg.get("avatar") == "orb":                   # a participant's body (client/conjure-body.js)
                     out["avatar"] = "orb"                        # draws as an orb, not a person
                 await _broadcast_others(websocket, out)
@@ -6818,9 +6829,10 @@ async def ws(websocket: WebSocket) -> None:
         _unclaim()                                               # → unclaim the space if that was the last one
         if user not in clients.values():                         # last socket for this user gone
             gaze.pop(user, None)
+            _gaze_xr.pop(user, None)
             _stand(user, None)                                   # …and so is where they were standing
         if joined:
-            await _broadcast({"type": "presence_leave", "user": user})   # drop their avatar everywhere
+            await _broadcast({"type": "presence_leave", "user": user, "client": cid})   # drop that avatar everywhere
 
 
 def _gaze_from_pose(pose: dict | None) -> dict | None:

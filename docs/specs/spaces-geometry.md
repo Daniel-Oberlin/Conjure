@@ -752,6 +752,8 @@ The moving, high-frequency case. Computed at the **source**, re-solved at each *
 - **Receiver:** re-solve against **its own** walls → the avatar lands on the same real walls the receiver
   sees, with no shared-frame error. Missing a referenced wall just drops a constraint.
 - **Fallback:** a desktop receiver or void world (no local walls) uses the streamed F_ref pose.
+- **The relay forwards the anchor** with the pose. Until 2026-12-24 it passed on only the pose, so every
+  receiver took the fallback; headset-to-headset avatars on walls are therefore new in practice.
 - Cost is trivial — one 3×3 solve per avatar per tick.
 
 ---

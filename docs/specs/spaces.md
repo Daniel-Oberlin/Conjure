@@ -536,8 +536,15 @@ dependency.
 ### 8.1 Presence
 
 A `presence` message on `/ws` at ~10 Hz; the server relays it to the other clients tagged by user
-(`server.py:6224`), and broadcasts `presence_leave` on disconnect so avatars drop
-(`server.py:6235`).
+**and connection** (`client`, an id per socket: one user may have a browser tab and a headset open, and
+each is its own avatar — receivers key avatars by both), passing on the head's plane-relative `anchor`
+(below), and broadcasts `presence_leave` with the same `client` on disconnect so that avatar drops
+(the `/ws` handler in `server.py`).
+
+The same pair of clients would also fight over where the user is **looking** (`gaze`, which "in front of
+me" and `view_relative` read). A client in an immersive session says so (`xr: true`); for 2 s after an XR
+client's last presence (`GAZE_XR_HOLD`) the same user's non-XR clients don't move the gaze, so the
+headset wins over a tab left open on a desk, and the tab takes over once the headset goes quiet.
 
 Each client renders the *others* as a vertical box on the floor (square footprint, side 2·R) plus a
 sphere of radius R at the head, the sphere floating a few cm above the box — R ≈ 0.13 m, gap ≈ 0.03 m,
@@ -598,7 +605,7 @@ still needs a second headset.
 | owner middleware | `conjure/server.py:771` `_owner_only_writes`, `_OWNER_ONLY_PATHS` |
 | geometry ingest | `conjure/server.py:3614` `ingest_capture` |
 | room segmentation / identity | `client/space-snap.js` `segmentRooms`, `roomLinks` / `conjure/rooms.py` `resolve_rooms` |
-| presence relay | `conjure/server.py:6224` |
+| presence relay | the `/ws` handler in `conjure/server.py` (`presence`, `_gaze_xr`) |
 | desktop-guest spawn | `client/conjure-client.js` `maybeSpawnGuest` + `WM.shouldSpawnGuest` |
 | rig-origin invariant | `client/conjure-client.js` `resetRigForSession` (on `enter-vr`) |
 

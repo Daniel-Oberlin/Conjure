@@ -1454,7 +1454,8 @@
   // read both the yaw (whole avatar turns) and the up/down gaze (eyes ride up/down the sphere).
   //var EYE_R = 0.045, EYE_S = Math.sin(Math.PI / 8), EYE_C = Math.cos(Math.PI / 8);   // 22.5°
   var EYE_R = 0.03, EYE_S = Math.sin(Math.PI / 12), EYE_C = Math.cos(Math.PI / 12); 
-  function setAvatar(user, pose, anchor, kind) {
+  // `user` is the avatar's key (avatarKey: user and connection); `name` the user, for a label.
+  function setAvatar(user, pose, anchor, kind, name) {
     var THREE = AFRAME.THREE;
     var scA = document.querySelector("a-scene");
     var rcA = scA && scA.components && scA.components["space-capture"];
@@ -1482,7 +1483,7 @@
     }
     var wr = document.getElementById("world-root"); if (!wr) return;
     var el = document.getElementById("avatar-" + user);
-    if (kind === "orb") return setOrb(wr, el, user, pose);
+    if (kind === "orb") return setOrb(wr, el, user, pose, name || user);
     if (el && el.dataset.kind === "orb") { el.parentNode.removeChild(el); el = null; }
     if (!el) {
       el = document.createElement("a-entity"); el.id = "avatar-" + user;
@@ -1513,7 +1514,7 @@
   // you can see where it is, where it's looking and when it moves. Not a person's sphere-on-box: it has no
   // body on the floor, and shouldn't read as one.
   var ORB_R = 0.12;
-  function setOrb(wr, el, user, pose) {
+  function setOrb(wr, el, user, pose, name) {
     if (el && el.dataset.kind !== "orb") { el.parentNode.removeChild(el); el = null; }
     if (!el) {
       el = document.createElement("a-entity"); el.id = "avatar-" + user; el.dataset.kind = "orb";
@@ -1526,7 +1527,7 @@
         +     ' material="shader: flat; color: #ffffff; opacity: 0.8; transparent: true"></a-cylinder>'
         +   '<a-sphere radius="0.022" position="0 0 ' + (-ORB_R - 0.35) + '" material="shader: flat; color: #ffffff"></a-sphere>'
         + '</a-entity>'
-        + '<a-text class="label" value="' + String(user).replace(/[<>"&]/g, "") + '" align="center" width="1.6"'
+        + '<a-text class="label" value="' + String(name).replace(/[<>"&]/g, "") + '" align="center" width="1.6"'
         +   ' color="#ffffff" position="0 ' + (ORB_R + 0.12) + ' 0"></a-text>';
       wr.appendChild(el);
     }
@@ -1540,6 +1541,8 @@
       lab.object3D.rotation.y = Math.atan2(cp.x - pose.p[0], cp.z - pose.p[2]);
     }
   }
+  function avatarKey(msg) { return msg.client ? msg.user + "-" + msg.client : msg.user; }
+
   function removeAvatar(user) {
     var el = document.getElementById("avatar-" + user);
     if (el && el.parentNode) el.parentNode.removeChild(el);
@@ -1565,6 +1568,8 @@
     m.decompose(p, q, s);
     var msg = { type: "presence", pose: { p: [p.x, p.y, p.z], q: [q.x, q.y, q.z, q.w] } };
     if (window.ConjureBody && window.ConjureBody.active) msg.avatar = "orb";   // a participant's body (conjure-body.js)
+    // In XR, this client is where its user is: the server takes its gaze over the same user's desktop tab.
+    if (sc.renderer && sc.renderer.xr && sc.renderer.xr.isPresenting) msg.xr = true;
     // Plane-relative head anchor (§5.1) for co-located AR avatars: author the head against MY OWN local
     // walls so each receiver re-solves it against ITS walls — the avatar lands on the SAME real walls I see,
     // with no shared rigid-frame error. Orientation is free (gaze pitches/rolls). The F_ref pose above stays
@@ -1618,11 +1623,13 @@
       }                                                   // snapshot (re-admit on go-public) un-blanks us
 
       else if (msg.type === "presence") {
-        setAvatar(msg.user, msg.pose, msg.anchor, msg.avatar);
+        // One avatar per CONNECTION: a user with a browser and a headset open is two of them (the server tags
+        // each with `client`; an older server doesn't, and then the user is the key, as before).
+        setAvatar(avatarKey(msg), msg.pose, msg.anchor, msg.avatar, msg.user);
         if (msg.user === worldOwner) maybeSpawnGuest(msg.pose);   // a guest drops in to the owner's right
       }
       else if (msg.type === "module_event") window.ConjureBus._dispatch(msg);   // peer's dynamic-module event
-      else if (msg.type === "presence_leave") removeAvatar(msg.user);
+      else if (msg.type === "presence_leave") removeAvatar(avatarKey(msg));
       else if (msg.type === "recapture") {                // realign request → re-capture the room
         var sc = document.querySelector("a-scene");
         var rc = sc && sc.components && sc.components["space-capture"];
