@@ -189,5 +189,8 @@ with `dotnet test` against a running world server; **0b** the Unity project arou
 
 1. **Unity-native content pipeline:** which tool brings a build's objects back into a Unity project, and
    whether bundles are built on this Mac or by CI.
-2. **How the native client identifies itself** on `/ws` (client kind, capabilities, component vocabulary), so
-   the server can tell the room what each client can render.
+2. **How the native client identifies itself** on `/ws`: answered for modules. A client's first message is a
+   `hello` naming its kind and the dynamic modules it draws, and `/module` reports the connected clients that
+   can't draw one (`not_shown_on`; [specs/dynamics.md](../specs/dynamics.md) §9). Still open: the same for
+   ordinary components: the native client draws a labelled placeholder for one it can't render, and the
+   server isn't told.
