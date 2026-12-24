@@ -76,6 +76,7 @@
     "  vec3 col = texture2D(image, clamp(vUv + grad * refraction, 0.0, 1.0)).rgb * tint;",
     "  float spec = pow(max(dot(n, normalize(lightDir)), 0.0), 60.0) * glint;",
     "  gl_FragColor = vec4(col + spec, opacity);",
+    "  #include <colorspace_fragment>",   // the image is decoded to linear on sampling: encode for output like every other material
     "}"
   ].join("\n");
 
