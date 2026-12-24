@@ -99,6 +99,10 @@ conjure-agent                           # terminal 2: agent server (holds the di
 python -m conjure.voice                 # terminal 3: voice loop (use earbuds — see note)
 ```
 
+Or run all of it from one browser tab: **`python -m conjure.ops`** — a dashboard that starts/stops the
+servers under named profiles, opens CLIs and shells as terminals, and shows who's connected and what's
+live ([docs/specs/ops.md](./docs/specs/ops.md)).
+
 Voice and CLI are thin clients of the **agent server** — start it first. They share one conversation:
 speak on voice and type on `conjure-cli` and it's the same director, same transcript.
 

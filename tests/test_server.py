@@ -6357,3 +6357,19 @@ def test_index_injects_the_room_refinement_knob_defaulting_OFF(srv, client, monk
     html = client.get("/").text
     assert "window.CONJURE_ROOM_REFINE=1;" in html
     assert "window.CONJURE_ROOM_REFINE_SPREAD=0.05;" in html
+
+
+def test_admin_clients_lists_each_socket_with_its_user_and_kind(client):
+    """`GET /admin/clients` (docs/specs/ops.md §5): one row per open /ws socket — the ops dashboard's
+    "who's signed in" — with the kind a hello names, presence from XR, and gone with its socket."""
+    with client.websocket_connect("/ws?user=daniel") as page, client.websocket_connect("/ws?user=daniel") as headset:
+        page.receive_json(); headset.receive_json()
+        headset.send_json({"type": "hello", "client": "native headset", "modules": []})
+        headset.send_json({"type": "presence", "xr": True, "pose": {"p": [0, 1.6, 0], "q": [0, 0, 0, 1]}})
+        headset.send_json({"type": "resync"})            # a round trip, so both messages have been handled
+        headset.receive_json()
+        rows = client.get("/admin/clients").json()["clients"]
+        assert sorted(r["client"] for r in rows) == ["native headset", "page"]
+        assert all(r["user"] == "daniel" and r["state"] == "joined" for r in rows)
+        assert [r["in_xr"] for r in rows if r["client"] == "native headset"] == [True]
+    assert client.get("/admin/clients").json()["clients"] == []

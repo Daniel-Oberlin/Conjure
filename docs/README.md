@@ -61,6 +61,9 @@ split exists so a spec can be trusted: nothing in it is a plan, an intention, or
 - **[specs/worlds-surfaces.md](./specs/worlds-surfaces.md)** — how a **world presents** a space: real
   surfaces as ordinary entities, the base-plus-override styling split, the two immersion axes, the
   director's surface tools, and openings and edges. ([backlog](./backlogs/worlds-surfaces.md))
+- **[specs/ops.md](./specs/ops.md)** — the **ops dashboard** (`python -m conjure.ops`): services and
+  profiles, the mprocs import, the argparse-driven profile form, PTY terminals in the browser, the status
+  endpoints it reads, and token access.
 - **[specs/library.md](./specs/library.md)** — the **asset catalog**: keying on intent rather than
   output bytes, the core+attributes record, one write-through for every ingest path, staged search
   (alias → exact → FTS → vector) and its confidence tier, the scope predicate that walls agents off from

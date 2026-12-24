@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Conjure ops — sign in</title>
+<link rel="stylesheet" href="/static/ops.css">
+</head>
+<body class="login">
+<form class="login-card" onsubmit="location.href='/?token='+encodeURIComponent(this.token.value.trim());return false">
+  <h1><span class="mark">◆</span> Conjure ops</h1>
+  <p>Paste the access token. <code>python -m conjure.ops</code> prints a link with it, and it is kept in
+     <code>~/.config/conjure/ops.json</code>.</p>
+  <input name="token" type="password" placeholder="token" autofocus autocomplete="current-password">
+  <button type="submit">Sign in</button>
+</form>
+</body>
+</html>

@@ -970,3 +970,17 @@ def test_a_visitor_name_cannot_escape_the_session(tmp_path):
     sessions = SessionRepository(tmp_path)
     with pytest.raises(ValueError):
         sessions.transcript_path("daniel/agents/builder", "session-1", visitor="../x")
+
+
+def test_status_reports_agent_llm_and_each_connection():
+    """`GET /status` is what the ops dashboard reads (docs/specs/ops.md §5): the agent, the active LLM,
+    and every connected client with its kind and shell mode."""
+    from fastapi.testclient import TestClient
+    with TestClient(build_app(get_settings(), shell=FakeShell())) as client:
+        with client.websocket_connect("/ws?user=alice&shell=1") as ws:
+            ws.receive_json()
+            r = client.get("/status").json()
+    assert r["ok"] and r["turn_active"] is False
+    assert r["connections"] == [{"user": "alice", "kind": "cli", "in_shell": True, "bumped": False,
+                                 "speech": None, "permitted": True}]
+    assert "llm" in r and "roster" in r and "agent" in r

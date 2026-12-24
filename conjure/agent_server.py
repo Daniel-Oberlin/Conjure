@@ -1042,6 +1042,34 @@ def build_app(settings: Settings, *, agent: Optional[str] = None, user: str = DE
     async def health() -> dict:
         return {"ok": True, "turn_active": app.state.turn_active, "connections": app.state.hub.n}
 
+    @app.get("/status")
+    async def status() -> dict:
+        """What the ops dashboard shows of the agent server (docs/specs/ops.md §5): the active agent and
+        LLM, the roster with each LLM's model, whether a turn / welcome-back / summary fold is in flight,
+        the context stats, the world-server state it last followed, and every connected client. Read-only."""
+        shell = getattr(app.state, "shell", None)
+        d = shell.director if shell else None
+        roster = []
+        if d is not None:
+            for name, llm in (getattr(d, "roster", None) or {}).items():
+                roster.append({"name": name, "model": getattr(llm, "model", "") or ""})
+        stats = None
+        if d is not None:
+            try:
+                stats = d.context_stats()
+            except Exception:  # noqa: BLE001 — decoration
+                stats = None
+        conns = [{"user": c.user, "kind": c.kind, "in_shell": c.in_shell, "bumped": c.bumped,
+                  "speech": (c.speech or {}).get("engine") if c.speech else None,
+                  "permitted": _permitted(app, c)} for c in app.state.hub.conns]
+        return {"ok": True, "host_user": app.state.user,
+                "agent": d.agent.name if (d and d.agent) else None,
+                "llm": d.active if d else None, "roster": roster,
+                "turn_active": app.state.turn_active, "resuming": app.state.resuming,
+                "folding": app.state.folding, "external_mind": bool(getattr(app.state.settings, "external_mind", False)),
+                "session": list(app.state.loaded_session) if app.state.loaded_session else None,
+                "live": app.state.live, "stats": stats, "connections": conns}
+
     # ---- the outside mind (§8.6; conjure/mind.py, conjure/mind_mcp.py)
     def _guard(request: Request):
         if not _loopback(request):

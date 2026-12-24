@@ -131,6 +131,17 @@ portaudio`). It exits non-zero while any **required** check is unmet, so it's sa
 
 # Part 2 — Run it
 
+**The easy way — the ops dashboard** ([specs/ops.md](./specs/ops.md)): one process that starts, stops and
+swaps the servers under named profiles, opens CLIs and shells as browser terminals, and shows who's
+connected and what's live. It replaces the mprocs setup (and imports `mprocs.yaml` on first run).
+
+```bash
+python -m conjure.ops              # prints http://127.0.0.1:8070/?token=…
+python -m conjure.ops --tailnet    # also reachable from another computer on the tailnet
+```
+
+By hand, one terminal each:
+
 ```bash
 source .venv/bin/activate
 python -m conjure          # terminal 1: world server → http://localhost:8080
@@ -459,7 +470,7 @@ Then publish the server:
 
 and open the address it prints, `https://<mac>.<tailnet>.ts.net/?user=<name>`, on the Quest. It never
 changes, so bookmark it (or put it on a link page). The serve persists inside tailscaled, across reboots,
-until `tailscale serve --https=443 off`; the mprocs `tailscale-serve` pane just re-checks it.
+until `tailscale serve --https=443 off`; the ops `serve` service (or the old mprocs `tailscale-serve` pane) just re-checks it.
 
 - **Each project its own port.** Conjure owns `:443` on the tailnet name. Sibling projects serve on their
   own https ports (PhotoGlide `:8090`, playcanvas-unpack `:8088`, splat-lab `:5180`), so they can all run
@@ -476,7 +487,7 @@ until `tailscale serve --https=443 off`; the mprocs `tailscale-serve` pane just 
 The fallback for a headset that isn't on your tailnet, or a demo on someone else's. Public ephemeral
 URL routed through Cloudflare (~93 ms round trip on the LAN, measured, against ~12 ms for Option A), no
 certs, no domain, no router config. Quick tunnels also fail outright at times: on 2026-12-16 three in a
-row registered but never got DNS. In mprocs it's the `cloudflare-tunnel` pane, which no longer autostarts.
+row registered but never got DNS. In ops it's the `tunnel` service (the old mprocs `cloudflare-tunnel` pane), which doesn't autostart.
 
 ```bash
 brew install cloudflared

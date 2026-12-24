@@ -456,6 +456,10 @@ GAZE_XR_HOLD = 2.0                       # seconds an XR client's gaze outranks 
 #: A connection's hello (docs/specs/dynamics.md §9): the client kind and the dynamic modules it can draw. Only
 #: clients without a page send one; a page loads every module, so a connection with no entry draws them all.
 _client_caps: "dict" = {}
+#: Every open `/ws` socket, joined or refused → what the ops dashboard shows of it (`GET /admin/clients`):
+#: its connection id, user, when it connected, what kind of client it says it is, and when it last sent
+#: presence (and presence in XR). Read-only bookkeeping; nothing in the world server decides on it.
+_client_info: "dict" = {}
 
 
 def _not_shown_on(module: str) -> "list[str]":
@@ -3346,6 +3350,23 @@ def _relation_cells(rows: list[dict], relation: str, direction: Optional[str]) -
         else:
             cell = ", ".join(near) or "—"
         row.setdefault("cells", []).append(cell)
+
+
+@app.get("/admin/clients")
+async def admin_clients() -> dict:
+    """Every open render-client socket (`/ws`), for the ops dashboard (docs/specs/ops.md §5): who, which
+    connection, since when, what kind of client (`page` unless it sent a hello), whether it is joined to
+    the live session or refused by a private one, whether it holds the space, when it last sent presence
+    (and presence from XR), and which room floor its user stands on. Read-only."""
+    now = time.time()
+    out = []
+    for ws_, info in list(_client_info.items()):
+        user = info["user"]
+        out.append({**info, "state": "joined" if ws_ in clients else "refused" if ws_ in _blocked else "?",
+                    "holder": ws_ in _space_holders, "standing": standing.get(user),
+                    "in_xr": bool(info["xr"] and now - info["xr"] < 5.0)})
+    out.sort(key=lambda c: (c["user"], c["since"]))
+    return {"ok": True, "now": now, "clients": out, "state": _live_state()}
 
 
 @app.post("/admin/tree")
@@ -6779,6 +6800,9 @@ async def ws(websocket: WebSocket) -> None:
     public = _active_public()                                     # visibility lives on the SESSION now
     joined = (user == owner) or public
     cid = uuid4().hex[:8]                                        # this connection: one user may have several
+    _client_info[websocket] = {"cid": cid, "user": user, "since": time.time(), "client": "page",
+                               "agent": (websocket.headers.get("user-agent") or "")[:200],
+                               "presence": None, "xr": None}
     if joined:                                                   # (a browser and a headset), each its own avatar
         clients[websocket] = user                                # joined → gets the world + broadcasts
         await websocket.send_json(_snapshot_msg())
@@ -6806,6 +6830,8 @@ async def ws(websocket: WebSocket) -> None:
                     _client_caps[websocket] = {                  # guest: it may be re-admitted.
                         "client": str(msg.get("client") or "client")[:40],
                         "modules": {m for m in mods if isinstance(m, str)}}
+                if websocket in _client_info:
+                    _client_info[websocket]["client"] = str(msg.get("client") or "client")[:40]
                 continue
             if websocket not in clients:
                 continue                                         # a refused/bumped guest's input is ignored
@@ -6827,6 +6853,11 @@ async def ws(websocket: WebSocket) -> None:
             elif mtype == "presence":                            # relay this client's pose to the others
                 pose = msg.get("pose")
                 g = _gaze_from_pose(pose)
+                info = _client_info.get(websocket)
+                if info is not None:
+                    info["presence"] = time.time()
+                    if msg.get("xr"):
+                        info["xr"] = info["presence"]
                 if g:
                     if msg.get("anchor"):                        # §7b: keep the plane-relative head anchor so
                         g["anchor"] = msg["anchor"]              # view_relative can solve it against the seed
@@ -6852,6 +6883,7 @@ async def ws(websocket: WebSocket) -> None:
     finally:
         clients.pop(websocket, None)
         _client_caps.pop(websocket, None)
+        _client_info.pop(websocket, None)
         _blocked.pop(websocket, None)                            # drop any bump record for this socket
         _space_holders.discard(websocket)                        # a holder's socket closing = they left
         _unclaim()                                               # → unclaim the space if that was the last one

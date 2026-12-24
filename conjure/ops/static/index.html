@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Conjure ops</title>
+<link rel="stylesheet" href="/static/vendor/xterm.css">
+<link rel="stylesheet" href="/static/ops.css">
+</head>
+<body>
+<header id="top">
+  <div class="brand"><span class="mark">◆</span> Conjure <b>ops</b></div>
+  <div id="pills"></div>
+  <div id="git"></div>
+  <div id="conn" class="conn" title="dashboard connection"></div>
+</header>
+
+<aside id="side">
+  <section>
+    <h2>Services <button class="ghost small" id="add-service" title="add a service">＋</button></h2>
+    <div id="services"></div>
+  </section>
+  <section>
+    <h2>Open a terminal</h2>
+    <div class="open-term">
+      <input id="cli-user" list="user-list" placeholder="user" spellcheck="false">
+      <datalist id="user-list"></datalist>
+      <div class="row">
+        <button id="open-cli" title="the CLI REPL as this user">CLI</button>
+        <button id="open-shell" title="the CLI REPL, started in shell mode">CLI shell</button>
+        <button id="open-zsh" class="ghost" title="a zsh in the checkout, venv active">zsh</button>
+      </div>
+    </div>
+  </section>
+</aside>
+
+<main>
+  <nav id="tabs"></nav>
+  <div id="panes">
+    <div class="pane active" id="pane-overview"><div id="overview"></div></div>
+  </div>
+</main>
+
+<dialog id="dlg"></dialog>
+<div id="toast"></div>
+
+<script src="/static/vendor/xterm.js"></script>
+<script src="/static/vendor/addon-fit.js"></script>
+<script src="/static/vendor/addon-search.js"></script>
+<script src="/static/ops.js"></script>
+</body>
+</html>
