@@ -1,6 +1,8 @@
 # Plan — a native Quest client (Unity + Meta XR SDK)
 
-**Status:** design only, nothing built. · **Opened:** 2026-12-23 · **Decided:** engine (decision #38), a separate
+**Status:** building, breadth first: phases 0–6 have first ports (the everyday vocabulary, splats, figures, the
+real space and hand occlusion, voice, the three modules), most of it checked on a desktop against the browser and
+not all of it on the headset yet; the private repo's README tracks each piece. · **Opened:** 2026-12-23 · **Decided:** engine (decision #38), a separate
 repo (`conjure-quest`, private), breadth first. **Open:** §9.
 
 **This file is temporary.** Each finished phase gets its own spec in `docs/specs/` (or a section of an existing
@@ -157,7 +159,9 @@ Each phase ends with something to see in the headset, and runs against the same 
    clients.*
 2. **Splats.** The §4 port, measured against splat-lab on its test model, then Conjure's splat avatars.
 3. **Figures.** Skinning, clips, retargeting, expressions, worn hands, from the catalog's frozen data.
-4. **Your real space.** MRUK and environment depth to the same space store; occlusion.
+4. **Your real space.** MRUK and environment depth to the same space store; occlusion. Hand occlusion is
+   ported (the web's occluder mesh and modes; joint radii from the runtime's skeleton capsules); depth-map
+   occlusion stays shelved, as on the web.
 5. **Voice.** The headset's mic and speaker over `/audio`.
 6. **Dynamic modules,** ported one by one.
 7. **Shared spaces.** Shared spatial anchors and colocation, tied to participants
