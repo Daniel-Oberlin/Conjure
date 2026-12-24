@@ -443,6 +443,7 @@
       st.stickYaw = 0;
       st.reel = 0;
       st.gScale = false;
+      st.gOff = null;
       if (st.action === "resize") {            // the caller already decided, from what the beam is on
         st.mode = "scale";
         st.startScale = obj.scale.clone();
@@ -692,6 +693,14 @@
           // behind your head, where the beam no longer reaches it to push it back.
           if (reach > 1e-4) gp2.copy(base).add(away.multiplyScalar(Math.max(REEL_MIN, reach + st.reel) / reach));
         }
+        // The model keeps its OFFSET from where the beam meets the floor, taken on the first frame the beam
+        // does. Placing its origin AT that point snapped it on grab: aim at a tree's trunk 0.6 m up and the
+        // beam lands on the floor metres behind it, so the tree leapt back before the hand had moved.
+        if (!st.gOff) {
+          var op = new THREE.Vector3().setFromMatrixPosition(obj.matrixWorld);
+          st.gOff = new THREE.Vector3(op.x - gp2.x, 0, op.z - gp2.z);
+        }
+        gp2.add(st.gOff);
         var yaw = new THREE.Euler().setFromQuaternion(cq, "YXZ").y + st.yawOff + (st.stickYaw || 0);
         var gq2 = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, 0, "YXZ"));  // upright
         this._applyWorld(obj, new THREE.Matrix4().compose(gp2, gq2, obj.scale));

@@ -376,6 +376,9 @@ it** is held, so a gesture can never be ended by a different control:
 - **`grab` on the body** → move. *Free* objects: rigid 6DOF, plus `reel` to push/pull along the beam.
   *Grounded* models: slide on the floor plane, yaw only — matching how they are re-solved on every capture
   — plus `reel`, which there pushes and pulls along the beam's **compass heading**, staying on the floor.
+  The model keeps its horizontal **offset** from where the beam meets the floor, taken on the first frame
+  the beam does, so it moves with the hand rather than snapping its origin to that point (aimed at a trunk
+  0.6 m up, the beam meets the floor metres behind the model, and it used to leap there on grab).
   *Surface-attached*: slide on the host plane, clamped to its extent, keeping the original stand-off.
 
 A grounded `reel` cannot ride the controller's forward axis the way a free object's does: the pose is
