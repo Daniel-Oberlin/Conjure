@@ -171,6 +171,7 @@ def srv(tmp_path, monkeypatch):
     server.clients.clear()
     server.gaze.clear()
     server._gaze_xr.clear()
+    server._client_caps.clear()
     return server
 
 

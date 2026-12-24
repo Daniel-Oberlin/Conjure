@@ -1610,7 +1610,11 @@ async def conjure_module(
                                        stretch=stretch or None, name=name))
     if not out.get("ok"):
         return f"Couldn't conjure module: {_reason(out)}."
-    return f"Conjured {out['module']} (id {out['id']})."
+    msg = f"Conjured {out['module']} (id {out['id']})."
+    if out.get("not_shown_on"):
+        msg += (f" It won't show on {', '.join(out['not_shown_on'])}: that client has no version of this module"
+                " yet, so tell them rather than saying it's there.")
+    return msg
 
 
 @mcp.tool()

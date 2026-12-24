@@ -1595,6 +1595,22 @@ def test_conjure_and_dismiss_module(client):
     assert not any(x["id"] in (eid, "raw-flies") for x in _entities(client))
 
 
+def test_conjure_module_names_a_connected_client_that_cannot_draw_it(client):
+    """A native client says which modules it has a port of (its hello); a page sends none and draws them all.
+    /module names a connected client that lacks the module, so the director can say so instead of "done"."""
+    with client.websocket_connect("/ws") as page, client.websocket_connect("/ws") as headset:
+        page.receive_json(); headset.receive_json()
+        headset.send_json({"type": "hello", "client": "native headset", "modules": ["fireflies", "grab"]})
+        headset.send_json({"type": "resync"})            # a round trip, so the hello has been handled
+        headset.receive_json()
+        r = client.post("/module", json={"module": "water", "config": {"src": "/x.png"}}).json()
+        assert r["ok"] and r["not_shown_on"] == ["daniel's native headset"]
+        r = client.post("/module", json={"module": "fireflies"}).json()
+        assert r["ok"] and "not_shown_on" not in r
+    r = client.post("/module", json={"module": "water", "config": {"src": "/x.png"}, "name": "w2"}).json()
+    assert "not_shown_on" not in r                       # gone with its socket
+
+
 def test_conjure_water_module(client):
     # water is registered; config (incl. src + tuning) passes through to the component; module meta set.
     r = client.post("/module", json={"module": "water",

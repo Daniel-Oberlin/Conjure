@@ -453,6 +453,20 @@ gaze: "dict[str, dict]" = {}             # user → {"origin","forward","right",
                                          # "anchor" (plane-relative head anchor) for the §7b seed-solve.
 _gaze_xr: "dict[str, float]" = {}       # user → when a client of theirs in XR last sent presence (monotonic)
 GAZE_XR_HOLD = 2.0                       # seconds an XR client's gaze outranks the same user's other clients
+#: A connection's hello (docs/specs/dynamics.md §9): the client kind and the dynamic modules it can draw. Only
+#: clients without a page send one; a page loads every module, so a connection with no entry draws them all.
+_client_caps: "dict" = {}
+
+
+def _not_shown_on(module: str) -> "list[str]":
+    """The connected clients that can't draw `module` ("daniel's native headset"), for /module to report so the
+    director doesn't say "done" to someone who sees nothing."""
+    out = []
+    for ws_, caps in list(_client_caps.items()):
+        user = clients.get(ws_)
+        if user is not None and module not in caps["modules"]:
+            out.append(f"{user}'s {caps['client']}")
+    return sorted(set(out))
 _POLY_DIR = Path(settings.poly_pizza_dir).expanduser() if settings.poly_pizza_dir else None
 if _POLY_DIR and not _POLY_DIR.is_dir():
     _POLY_DIR = None                                   # absent is normal (no collection) — not an error
@@ -5627,7 +5641,11 @@ async def place_module(req: PlaceModuleRequest, request: Request) -> dict:
         ops = [{"op": "add", "entity": {"id": eid, "transform": transform,
                 "components": components, "meta": meta}}]
     await _broadcast({"type": "patch", "patch": store.apply_patch(ops, origin="module")})
-    return {"ok": True, "id": eid, "module": req.module}
+    out = {"ok": True, "id": eid, "module": req.module}
+    missing = _not_shown_on(req.module)
+    if missing:
+        out["not_shown_on"] = missing
+    return out
 
 
 # --- figures: pose a rigged model through its humanoid bone map (docs/backlogs/figures.md) ---------
@@ -6775,14 +6793,23 @@ async def ws(websocket: WebSocket) -> None:
     try:
         while True:
             raw = await websocket.receive_text()
-            if websocket not in clients:
-                continue                                         # a refused/bumped guest's input is ignored
-                                                                 # (until a go-public re-admits it to `clients`)
             try:
                 msg = json.loads(raw)
             except (ValueError, TypeError):
                 continue
+            if not isinstance(msg, dict):
+                continue
             mtype = msg.get("type")
+            if mtype == "hello":                                 # what this client is and which modules it draws
+                mods = msg.get("modules")                        # (a native client; a page sends none and
+                if isinstance(mods, list):                       # loads every module). Kept even for a refused
+                    _client_caps[websocket] = {                  # guest: it may be re-admitted.
+                        "client": str(msg.get("client") or "client")[:40],
+                        "modules": {m for m in mods if isinstance(m, str)}}
+                continue
+            if websocket not in clients:
+                continue                                         # a refused/bumped guest's input is ignored
+                                                                 # (until a go-public re-admits it to `clients`)
             if mtype == "hold":                                  # AR client passed the admission gate → it
                 _space_holders.add(websocket)                    # now HOLDS the active space (occupied). Sent
                                                                  # after a successful select + re-sent on ws
@@ -6824,6 +6851,7 @@ async def ws(websocket: WebSocket) -> None:
         pass
     finally:
         clients.pop(websocket, None)
+        _client_caps.pop(websocket, None)
         _blocked.pop(websocket, None)                            # drop any bump record for this socket
         _space_holders.discard(websocket)                        # a holder's socket closing = they left
         _unclaim()                                               # → unclaim the space if that was the last one

@@ -119,12 +119,31 @@ Dynamic modules are A-Frame components in JavaScript ([specs/dynamics.md](../spe
 can't run them as they are. Two routes:
 
 - **Port each module** to C# with the same manifest, config and `module_event` contract. There are three today
-  (`fireflies`, `water`, `grab`), so this is the near-term plan.
+  (`fireflies`, `water`, `grab`), all ported, so this is the plan for now.
 - **Later, a neutral module API:** an embedded JavaScript engine running modules written against an
   engine-independent API rather than A-Frame or three. It lines up with the QuickJS sandbox already designed
   for LLM-authored behaviours (decision #7), but it's a big design of its own and isn't part of this plan.
 
-Until a module is ported, the native client reports it as unrenderable (§3).
+Ports and the web stay in step three ways:
+
+- **What every client must compute the same is pinned by shared vectors.** A module's pure logic (the tier-A
+  state above all) lives in exported functions, and `dynamics/<name>/vectors.json` holds what they give for a
+  few configs and inputs. `tests/js/<name>.test.js` checks the web module against the file, and the native
+  port's tests read the same file from the Conjure checkout. `fireflies` is the first: the file caught a
+  real divergence, a seed hash that rounded in JavaScript past ~3.4 million where C# multiplied exactly; the
+  web now hashes with `Math.imul`. Tier B and C modules have little such logic (water's sim is
+  presentation, allowed to differ; grab commits through the server), so their parity is checked by eye with
+  the shots player instead.
+- **A client says which modules it draws.** The native client sends `hello` with its module list on every
+  connect, and `/module` names any connected client that lacks the conjured module, so the director tells
+  the person rather than saying "done" ([specs/dynamics.md §9](../specs/dynamics.md)). An entity carrying an
+  unknown component is also reported as unrenderable in the client's own log (§3).
+- **A new module isn't finished until it's ported** or deliberately left out of the native list
+  ([specs/dynamics.md §11](../specs/dynamics.md), step 6).
+
+The neutral API becomes worth building when modules arrive faster than they can be ported, or when they're
+generated rather than written. Until then a port is a few hundred lines and keeps native rendering native
+(water's sim is a shader ping-pong on the GPU, not JavaScript).
 
 ## 7. Phases
 

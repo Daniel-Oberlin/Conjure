@@ -13,14 +13,10 @@
 
 (function () {
   "use strict";
-  if (!window.AFRAME) return;
 
-  // Shared time in SECONDS. Falls back to local time before the clock has synced (single-client still
-  // animates; cross-client agreement kicks in once ConjureClock is ready).
-  function clockSeconds() {
-    var c = window.ConjureClock;
-    return (c && c.now ? c.now() : Date.now()) / 1000;
-  }
+  // ---- the swarm itself, pure: what every client must compute identically (tier A). Exported for node so
+  // tests/js/fireflies.test.js can pin it against dynamics/fireflies/vectors.json, the same vectors a native
+  // client's port is tested against. ----
 
   // Small deterministic PRNG (mulberry32) so per-firefly params derive identically on every client from
   // the same integer seed — no Math.random anywhere in a module.
@@ -31,6 +27,56 @@
       t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
+  }
+
+  // A-Frame's `int` parse: parseInt, so 7.9 is 7 and -2.5 is -2.
+  function int(v, dflt) {
+    var n = parseInt(v, 10);
+    return isNaN(n) ? dflt : n;
+  }
+
+  // Per-firefly static params (base point in the swarm volume + orbit freqs/phases/amps), all from the seeded
+  // PRNG. The seed is hashed with Math.imul — the exact low 32 bits of seed × 2654435761. A plain `*` was exact
+  // only while the product fit a double's 53 bits (seeds under ~3.4 million); past that it rounded, and a
+  // client multiplying exactly drew a different swarm.
+  function swarmParams(d) {
+    var n = Math.max(0, int(d.count, 40));
+    var rand = mulberry32(Math.imul(int(d.seed, 1) | 0, 2654435761 | 0) >>> 0);
+    var P = new Array(n);
+    for (var i = 0; i < n; i++) {
+      P[i] = {
+        bx: (rand() * 2 - 1) * d.radius, by: d.height + (rand() * 2 - 1) * d.radius * 0.6, bz: (rand() * 2 - 1) * d.radius,
+        fx: 0.1 + rand() * 0.4, fy: 0.1 + rand() * 0.4, fz: 0.1 + rand() * 0.4,   // Hz
+        px: rand() * 6.283, py: rand() * 6.283, pz: rand() * 6.283,               // phase
+        ax: 0.4 + rand() * 0.6, ay: 0.4 + rand() * 0.6, az: 0.4 + rand() * 0.6    // amp scale
+      };
+    }
+    return P;
+  }
+
+  // Positions at shared-clock time `seconds` (speed is applied here), into `out` (x y z per firefly, in the
+  // entity's own frame) or a new array.
+  function swarmPositions(P, d, seconds, out) {
+    var t = seconds * d.speed, TWO_PI = 6.283185307;
+    out = out || new Array(P.length * 3);
+    for (var i = 0, j = 0; i < P.length; i++, j += 3) {
+      var f = P[i];
+      out[j]     = f.bx + d.drift * f.ax * Math.sin(TWO_PI * f.fx * t + f.px);
+      out[j + 1] = f.by + d.drift * f.ay * Math.sin(TWO_PI * f.fy * t + f.py);
+      out[j + 2] = f.bz + d.drift * f.az * Math.sin(TWO_PI * f.fz * t + f.pz);
+    }
+    return out;
+  }
+
+  var Swarm = { mulberry32: mulberry32, params: swarmParams, positions: swarmPositions };
+  if (typeof module !== "undefined" && module.exports) { module.exports = Swarm; return; }
+  if (typeof window === "undefined" || !window.AFRAME) return;
+
+  // Shared time in SECONDS. Falls back to local time before the clock has synced (single-client still
+  // animates; cross-client agreement kicks in once ConjureClock is ready).
+  function clockSeconds() {
+    var c = window.ConjureClock;
+    return (c && c.now ? c.now() : Date.now()) / 1000;
   }
 
   if (!AFRAME.components.fireflies) {
@@ -57,19 +103,8 @@
       },
 
       _build: function () {
-        var T = AFRAME.THREE, d = this.data, n = Math.max(0, d.count);
-        var rand = mulberry32((d.seed | 0) * 2654435761 >>> 0);
-        // Per-firefly static params (base point in the swarm volume + orbit freqs/phases/amps), all from
-        // the seeded PRNG → identical across clients.
-        var P = this._params = new Array(n);
-        for (var i = 0; i < n; i++) {
-          P[i] = {
-            bx: (rand() * 2 - 1) * d.radius, by: d.height + (rand() * 2 - 1) * d.radius * 0.6, bz: (rand() * 2 - 1) * d.radius,
-            fx: 0.1 + rand() * 0.4, fy: 0.1 + rand() * 0.4, fz: 0.1 + rand() * 0.4,   // Hz
-            px: rand() * 6.283, py: rand() * 6.283, pz: rand() * 6.283,               // phase
-            ax: 0.4 + rand() * 0.6, ay: 0.4 + rand() * 0.6, az: 0.4 + rand() * 0.6    // amp scale
-          };
-        }
+        var T = AFRAME.THREE, d = this.data;
+        var P = this._params = swarmParams(d), n = P.length;
         var geo = new T.BufferGeometry();
         geo.setAttribute("position", new T.BufferAttribute(new Float32Array(n * 3), 3));
         var mat = new T.PointsMaterial({
@@ -85,14 +120,8 @@
       tick: function () {
         var p = this._points, P = this._params, d = this.data;
         if (!p || !P) return;
-        var pos = p.geometry.attributes.position, arr = pos.array;
-        var t = (clockSeconds()) * d.speed, TWO_PI = 6.283185307;
-        for (var i = 0, j = 0; i < P.length; i++, j += 3) {
-          var f = P[i];
-          arr[j]     = f.bx + d.drift * f.ax * Math.sin(TWO_PI * f.fx * t + f.px);
-          arr[j + 1] = f.by + d.drift * f.ay * Math.sin(TWO_PI * f.fy * t + f.py);
-          arr[j + 2] = f.bz + d.drift * f.az * Math.sin(TWO_PI * f.fz * t + f.pz);
-        }
+        var pos = p.geometry.attributes.position;
+        swarmPositions(P, d, clockSeconds(), pos.array);
         pos.needsUpdate = true;
       },
 

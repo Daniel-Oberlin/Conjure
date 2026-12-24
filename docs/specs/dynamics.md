@@ -695,6 +695,13 @@ module's component, so it also catches instances placed outside the tool.
 | `GET /client_settings` | the client-tier settings and bindings as JSON (the page's `window.CONJURE_*`), for a client without a page | no |
 | `POST /client_log` | module diagnostics → `temp/conjure.log` | no |
 | ws `module_event` | tier-B bus relay to peers | no |
+| ws `hello` | a client without a page says what it is and which modules it can draw | no |
+
+**Clients that can't draw a module.** A page registers every module, but a native client draws only the
+modules it has a port of. It says which on connecting, `{"type": "hello", "client": "native headset",
+"modules": ["fireflies", "water", "grab"]}`, and `POST /module` then answers with `not_shown_on`, the
+connected clients that lack the module (`["daniel's native headset"]`). `conjure_module` passes that to the
+director, so it says the module won't show there rather than "done" to someone who sees nothing.
 
 ---
 
@@ -706,6 +713,12 @@ A swarm of glow points wandering around the entity origin. State is `f(clock, se
 base points and orbit frequencies/phases/amplitudes derive from a seeded PRNG, and `tick` advances them
 from `ConjureClock.now()` — so every headset shows the identical swarm with zero sync. `anchor: "volume"`,
 no `face_user`. `remove` disposes the `THREE.Points` geometry and material.
+
+The swarm itself is pure (`params`, `positions`, exported to node) and pinned by
+`dynamics/fireflies/vectors.json`: positions for a handful of configs and clock times, which
+`tests/js/fireflies.test.js` checks and a native client's port checks too. The seed is hashed with
+`Math.imul` (the exact low 32 bits of `seed × 2654435761`); a plain `*` rounded past seeds of ~3.4 million,
+where a client multiplying exactly drew another swarm. `count` and `seed` truncate, as A-Frame's `int` does.
 
 ### `water` — tier B
 
@@ -746,3 +759,8 @@ keys purely off `armed()`, which is what keeps the visible beam and grab's highl
 4. Add `<name>` to an agent's `agent.json` `dynamics` list (and `dynamics://available` to its `context`).
 5. Conjure it: `conjure_module(module="<name>", …)`. Confirm it renders, is shared across two clients,
    and disposes cleanly on `dismiss_module`.
+6. Native clients ([`plans/native-quest.md`](../plans/native-quest.md) §6): a module isn't finished until the
+   native client has a port of it, or it's left out of the native hello on purpose (it then reports
+   `not_shown_on`). Put the module's pure logic — anything every client must compute the same, tier A above
+   all — in exported functions, and pin it with `dynamics/<name>/vectors.json`, which the native port's
+   tests read too.
