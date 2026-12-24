@@ -395,7 +395,8 @@ AEC on": Chromium's canceller uses audio *this browser renders* as its reference
 reply is played by the page and not positionally.
 
 **Activation is the input layer's.** `talk` is an action in `CONJURE_BINDINGS` (default `stickPress`)
-and `CONJURE_VOICE_ACTIVATION` picks how the mic reaches the server:
+and `CONJURE_VOICE_ACTIVATION` picks how the mic reaches the server (a client without a page, such as the
+native headset app, reads both from `GET /client_settings` and speaks the same wire):
 
 | `voice_activation` | Behaviour |
 |---|---|

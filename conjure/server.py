@@ -41,7 +41,7 @@ from .captioner import build_captioner
 from . import dynamics as dynamics_loader
 from .agents import load_agent, resolve_agent_dir
 from .config import (CACHE_ROOT, CONFIG_DIR, DATA_DIR, DEFAULT_USER, PROJECT_CACHE, VOID, agent_of,
-                     ensure_settings_file, get_settings, scope_for)
+                     SETTABLE, ensure_settings_file, get_settings, scope_for)
 from .embeddings import build_embedder
 from . import expressions
 from . import hands
@@ -1796,6 +1796,16 @@ async def server_time() -> dict:
     Cristian-style round-trip (client/conjure-clock.js) so every headset computes tier-A procedural
     state — f(sharedClock, seed, config) — identically, with zero per-frame sync."""
     return {"t": time.time() * 1000.0}
+
+
+@app.get("/client_settings")
+async def client_settings() -> JSONResponse:
+    """The client tier of the settings, plus the control bindings, as JSON: what the page is given as
+    window.CONJURE_* globals, for a client that has no page (the native headset app). Same values, same
+    moment of reading (the client's load), so a `set` of a client setting reaches both the same way."""
+    out = {k: getattr(settings, k) for k, (tier, _) in SETTABLE.items() if tier == "client"}
+    out["bindings"] = json.loads(settings.bindings)
+    return JSONResponse(out, headers=_NO_STORE)
 
 
 @app.get("/tunnel")

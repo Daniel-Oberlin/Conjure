@@ -92,7 +92,8 @@ engaging below the press threshold, because the raw distance crosses 0.5 well be
 ## 3. Bindings
 
 Bindings map control → action. They are config (`Settings.bindings`, injected as
-`window.CONJURE_BINDINGS`), never hard-coded in a module. Defaults (`config.py` `DEFAULT_BINDINGS`, a
+`window.CONJURE_BINDINGS`; a client without a page reads them from `GET /client_settings`), never
+hard-coded in a module. Defaults (`config.py` `DEFAULT_BINDINGS`, a
 single constant that both the dataclass default and `get_settings()` read — they used to carry the
 literal separately, and adding an action to one left the running server serving the old scheme):
 

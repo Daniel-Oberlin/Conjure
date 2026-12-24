@@ -689,6 +689,7 @@ module's component, so it also catches instances placed outside the tool.
 | `POST /module/dismiss` | remove instance(s) | **yes** |
 | `POST /manipulate` | commit a tier-C resting transform | **yes** |
 | `GET /time` | shared-clock reference | no |
+| `GET /client_settings` | the client-tier settings and bindings as JSON (the page's `window.CONJURE_*`), for a client without a page | no |
 | `POST /client_log` | module diagnostics → `temp/conjure.log` | no |
 | ws `module_event` | tier-B bus relay to peers | no |
 

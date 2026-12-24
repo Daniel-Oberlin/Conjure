@@ -1530,6 +1530,21 @@ def test_time_endpoint_returns_epoch_ms(client):
     assert before - 1000.0 <= t <= after + 1000.0
 
 
+def test_client_settings_gives_a_pageless_client_what_the_page_gets(client, monkeypatch):
+    """The native headset app has no page to receive window.CONJURE_*; it reads them here."""
+    import dataclasses, json as _json
+    import conjure.server as srv
+    from conjure.config import DEFAULT_BINDINGS
+    monkeypatch.setattr(srv, "settings", dataclasses.replace(srv.settings, voice_activation="ptt",
+                                                             beam_trigger=0.2, bindings=DEFAULT_BINDINGS))
+    got = client.get("/client_settings").json()
+    assert got["voice_activation"] == "ptt" and got["beam_trigger"] == 0.2
+    assert got["bindings"] == _json.loads(DEFAULT_BINDINGS)
+    assert "xai_api_key" not in got and "llm_model" not in got           # client tier only, never a secret
+    monkeypatch.setattr(srv, "settings", dataclasses.replace(srv.settings, voice_activation="open"))
+    assert client.get("/client_settings").json()["voice_activation"] == "open"
+
+
 def test_a_config_value_outside_its_enum_is_refused(client):
     """Regression, 2026-09-01. The director conjured `grab` with mode="sky", then mode="frame" — plausible
     guesses taken from internal field names — got ok:true both times, and told the user each mode was live
