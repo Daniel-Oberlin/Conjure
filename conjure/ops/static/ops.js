@@ -120,14 +120,15 @@ function renderServices() {
 }
 
 function renderTabs() {
-  const t = [`<div class="tab ${activeTab === "overview" ? "active" : ""}" data-tab="overview">◆ overview</div>`];
+  const t = [`<div class="tab ${activeTab === "overview" ? "active" : ""}" data-tab="overview">◆ overview</div>`,
+             `<div class="tab ${activeTab === "assets" ? "active" : ""}" data-tab="assets">▦ assets</div>`];
   for (const p of S.procs) {
     const dot = p.stopping ? "busy" : p.running ? "ok" : p.exit_code ? "bad" : "";
     t.push(`<div class="tab ${activeTab === p.id ? "active" : ""}" data-tab="${esc(p.id)}"><span class="dot ${dot}"></span>${esc(p.title || p.id)}${!p.running ? `<span class="x" data-close="${esc(p.id)}" title="close">×</span>` : ""}</div>`);
   }
   $("#tabs").innerHTML = t.join("");
   for (const [id, t] of terms) if (!S.procs.find((p) => p.id === id)) { t.ws && t.ws.close(); t.term.dispose(); t.pane.remove(); terms.delete(id); }
-  if (activeTab !== "overview" && !S.procs.find((p) => p.id === activeTab)) showTab("overview");
+  if (!FIXED_TABS.has(activeTab) && !S.procs.find((p) => p.id === activeTab)) showTab("overview");
 }
 
 function renderTermbars() {
@@ -237,10 +238,14 @@ function connectTerm(t) {
   ws.onclose = (ev) => { if (t.ws === ws && terms.has(t.id) && ev.code !== 4404) setTimeout(() => terms.has(t.id) && connectTerm(t), 1500); };
   t.ws = ws;
 }
+// Panes that are not processes. The Assets tab is its own module (assets.js), loaded after this script.
+const FIXED_TABS = new Set(["overview", "assets"]);
 function showTab(id) {
+  if (activeTab === "assets" && id !== "assets") window.OpsAssets?.deactivate();
   activeTab = id;
   document.querySelectorAll(".pane").forEach((p) => p.classList.remove("active"));
-  if (id === "overview") $("#pane-overview").classList.add("active");
+  if (id === "overview") { $("#pane-overview").classList.add("active"); if (location.hash) history.replaceState(null, "", location.pathname); }
+  else if (id === "assets") { $("#pane-assets").classList.add("active"); window.OpsAssets?.activate(); }
   else { const t = ensureTerm(id); t.pane.classList.add("active"); requestAnimationFrame(() => { try { t.fit.fit(); } catch {} t.term.focus(); }); }
   renderTabs();
 }
@@ -383,3 +388,7 @@ function editService(sn) {
 // ------------------------------------------------------------------ boot
 setInterval(() => { renderTermbars(); }, 1000);
 connectEvents();
+// A link to #assets or #assets/<id> opens the Assets tab — once its module has loaded.
+const openFromHash = () => { if (location.hash.startsWith("#assets")) showTab("assets"); };
+if (window.OpsAssets) openFromHash(); else document.addEventListener("ops-assets-ready", openFromHash, { once: true });
+window.addEventListener("hashchange", openFromHash);

@@ -123,6 +123,8 @@ def srv(tmp_path, monkeypatch):
     # counts test events is not evidence.
     monkeypatch.setattr(server, "LOG_FILE", tmp_path / "conjure.log")
     monkeypatch.setattr(server, "GEO_LOG_DIR", tmp_path)
+    # Asset-tab thumbnails are a disposable cache under the REAL user cache root; keep tests out of it.
+    monkeypatch.setattr(server, "THUMB_DIR", tmp_path / "thumbs")
     # Isolated user-first tree + session-backed world store + a tmp global pointer, so autosave/reset/
     # switch stay off the real repo (docs/specs/agents.md §7.1).
     users = tmp_path / "users"

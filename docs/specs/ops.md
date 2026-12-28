@@ -3,8 +3,9 @@
 **Living spec.** Describes what is built and how it behaves today.
 
 `python -m conjure.ops` is a web replacement for the mprocs setup. It starts, stops and swaps the
-Conjure servers under named profiles, opens CLIs and shells as browser terminals, and shows what is live:
-world, space, agent, LLM, and who is connected. Code: [`conjure/ops/`](../../conjure/ops/).
+Conjure servers under named profiles, opens CLIs and shells as browser terminals, shows what is live:
+world, space, agent, LLM, and who is connected, and browses the asset library, clips included (§7). Code:
+[`conjure/ops/`](../../conjure/ops/).
 
 ```bash
 python -m conjure.ops                  # http://127.0.0.1:8070/?token=…  (the link is printed)
@@ -113,3 +114,184 @@ Ops binds `127.0.0.1:8070`. To reach it from another computer, `--tailnet` publi
 `tailscale serve --https=8070` (Tailscale encrypts it, and only the tailnet can reach it). It refuses to
 take over an https port that already points elsewhere. Don't put ops behind the cloudflared tunnel: that
 one is public.
+
+## 7. Assets — the catalog, every owner at once
+
+The **assets** tab sits beside the overview: the whole library ([library.md](./library.md)), every owner in
+one view, with an owner filter rather than a page per namespace. It is the operator's view, so there is no
+scope wall here: the director's reads are walled by agent (library.md §5), and this is the other side of that
+line. In this first phase it only reads. Code: `conjure/ops/static/assets.js` (the tab) and `assets3d.js` (the
+3D previews).
+
+### 7.1 Where the data comes from
+
+The world server owns the catalog and keeps it consistent (search indexes, aliases, ownership), so ops never
+opens `library.db` itself. The page calls `GET /api/world/<path>`, which ops forwards to the world server.
+Only GET is forwarded, and only these paths (`WORLD_READS` in `conjure/ops/server.py`), plus one write, a
+rendered thumbnail (§7.4):
+
+| Path | What it returns |
+|---|---|
+| `admin/assets` | one page of the catalog + facet counts (`library.browse` / `facets`) |
+| `admin/assets/<id>` | one asset in full: the row, attributes, owners, aliases, links, what it replaced, its file, where it is placed |
+| `admin/assets/<id>/skeleton` | a clip's stick-figure drawing plan (§7.3) |
+| `admin/assets/<id>/clips?all=` | the clips offered to play on a model, ranked, with what was left out counted (§7.3) |
+| `admin/assets/<id>/thumb?w=` | a WEBP of an image-kind asset, 160/320/640 wide |
+| `admin/assets/<id>/thumb?rev=` | a model's or clip's rendered thumbnail, or 404 until the page has drawn one; **PUT** stores one (§7.4) |
+| `assets/<id>` | the asset's bytes |
+
+Everything else answers 404, including any path with a `..` segment. The world server's `/admin` routes trust
+whoever calls them, so the ops token is what guards them here. `Range` passes through in both directions,
+because an `<audio>` element seeks with it: Chrome cannot set `currentTime` on an mp3 without a 206, and the
+clip viewer's voice sync is a seek. When the world server is down the tab says so.
+
+**Thumbnails live in the disposable cache** (`<cache_dir>/thumbs/<id>-<w>.webp`), never in the asset store.
+`gc` reads that directory, and a skybox can be 8K wide, so the grid would otherwise load megabytes per tile. An
+id is a content address, so a thumbnail never goes stale. Models and clips are drawn by the page (§7.4).
+
+### 7.2 The view
+
+A search box (a substring over label, prompt, query, tags, notes and id: no tokenizer, so it finds what you
+typed), an owner select (each user, then each of their scopes; a grant counts, library.md §5a), sort, favorites
+only, and **retired**, which shows superseded rows (tombstones) *instead of* live ones. Kind chips carry counts.
+Pictures, models and clips show as a grid; audio and sets as a list, until you pick one yourself.
+
+**The link holds the view.** `#assets/<id>?kind=animation&q=jane&view=list` reopens exactly that, so a view can
+be bookmarked or sent.
+
+The detail panel shows a preview (§7.3), then **where it is used**, then **links**, about, attributes and
+parameters.
+
+- **Where it is used** walks every document under `users/` for an `/assets/<id>` string, the same walk `gc`
+  uses (`namespace.asset_uses`). It reports each world by name and path, which entities in it hold the reference,
+  and whether its *environment* does (a surface's styling lives there). It reads the disk, so the live world shows
+  up within one autosave, and the panel says so.
+- **Links** are grouped by type and direction (`→ voiced_by`, `← shipped_with`). Each one opens the asset at the
+  other end, and an edge whose other end is gone shows as such.
+- **A real person's avatar** carries a banner: their consent covers private use only.
+
+### 7.3 Previews
+
+| kind | preview |
+|---|---|
+| image, photo | the 640 thumbnail, linked to full size |
+| skybox, grounded skybox | the panorama from inside, as the room shows it: drag to look around, the wheel zooms (field of view). A skybox is A-Frame's `<a-sky>` (a back-faced sphere mirrored in x, so "ahead" is the client's −Z); a grounded one is the client's ground-projected dome (three's `GroundedSkybox`, height 1.6 m and radius 30 m unless the row says otherwise), seen from eye height |
+| audio | an audio player |
+| model | a three.js turntable, framed on the bounding box, with a **clip picker** (below). A model with clips of its own plays the first, as before |
+| splat avatar | the Gaussians themselves, at rest, on a turntable (Spark, as in the headset). Buttons switch between the row's builds (full / 80k / 40k) **in the same view**: only the splats are swapped, and the old ones stay up until the new ones are ready, so a build can be compared from wherever the camera is |
+| animation | a **stick figure** (below) |
+| set | its parts, counted by kind |
+
+**A clip plays on its own skeleton.** A clip GLB has no mesh and no skin, but it carries its authoring rig's
+nodes: hierarchy, rest pose, and a track per bone. So three.js plays it as it is, and the page draws a cylinder
+per bone and a sphere per joint each frame. `conjure/skeleton_view.py` tells the body apart from the rest of the
+rig:
+
+- **The bold layer is the humanoid map** (`figures.best_humanoid`). Each mapped bone joins its nearest mapped
+  ancestor. Left is orange, right blue, and the clip's most active bone (`dominant`) pink. A bone's segment runs
+  from its own joint to its child, so `leftHand` lights the fingers, not the forearm.
+- **The faint layer is every other animated bone**: skirt, hair, breast. It can be toggled off. A node with no
+  channel (a mesh holder) is left out, and so is any bone longer than 0.6 × the figure's height: rig plumbing such
+  as IK targets, which only ever draws a stalk back to the origin.
+- **A map refused by validation falls back to names.** `validate()` checks that the *rest* pose stands upright,
+  which retargeting needs and a preview does not. Blondie's and Bianca's 21 clips use their opening frame as the
+  rest, and that frame lies down, so their map is refused although every name matches. The preview uses the
+  name map (`figures.clip_name_map`, the same fallback the rig signature now takes) and says that it did.
+- **A retargeted clip is drawn on its source.** A retargeted clip is 21 flat rotation tracks keyed to the target's
+  bone names, with no hierarchy and no rest pose. The same performance lives, with its skeleton, in the clip it was
+  made from (`retargeted_from`), so that is what plays, with a note.
+- **Bones are addressed by node index**, never by name: GLTFLoader renames `clavicle.L` to `clavicleL`.
+- **The playback rules are `figure-clip.js`'s:** no track may write a scene-root node (a cc-base `RootNode`
+  carries a 0.01 unit scale), and a scale track that never changes is dropped.
+- **No unit is assumed.** The camera frames a bounding box sampled across the whole clip, the floor sits at the
+  lowest joint the clip ever reaches, and the pelvis path is traced on it.
+- **The voice follows the clip clock.** A clip with a `voiced_by` audio plays it in sync, re-seeking when the two
+  drift more than 0.15 s apart and pausing once the audio has ended, because one mp3 can voice several clips and
+  can be shorter than this one. Measured through the proxy: clip 2.97 s against audio 2.96 s after three seconds;
+  after a seek to 20 s, 21.48 against 21.45.
+
+Controls: play/pause (space bar), scrub, speed, loop, other bones, path, follow (the camera tracks the pelvis).
+
+**Fullscreen: the preview alone, over the whole browser window.** Double-click a result, or the preview,
+to open it. The side, top and bottom bars are covered, and the preview (canvas, picture or player, with its
+controls) fills the window; a picture shows at full size rather than the 640 thumbnail. A small label gives
+the name and position. Left and right step through the results without leaving it. Escape leaves it from
+anywhere, even with the clip picker focused, and so does another double-click on the preview. It is
+separate from ⤢, which only widens the panel.
+
+**The keyboard walks the results.** Arrows move the selection as the results are laid out: left and right
+one card, up and down one row of the grid (one row of the list). Widened (⤢), the panel covers the results,
+so left and right step through them in order and it stays widened; Escape narrows it. Arrows are left alone
+while a field has focus (the search box, the clip scrubber) or a modifier is held.
+
+**Playing clips on a model.** Under a model's preview, mesh or splat, a picker lists the clips that can play
+on it, with play/pause (space bar), scrub, speed and the clip's voice in sync. The list comes ranked from
+`/admin/assets/<id>/clips` (`conjure/clip_choice.py`, over `library.clips_for_model`):
+
+1. **in the file**: the model's own animations;
+2. **shipped with it** (`shipped_with`), always, whatever they are, in slot order (`2_idle` before `10_idle`);
+3. **fits its rig**: clips authored on a rig with the same signature, by use, then kind (idle, action,
+   speaking, rough), voiced before silent, then slot order;
+4. **retargeted for it**: rewritten onto this rig from another, last because the rewrite keeps only the
+   humanoid's bones.
+
+Left out, and counted under the picker with a link that shows them: clips naming a fixture (`capture_set.
+wants_props`; the `(rigsig)` suffix is stripped first, since its hex can spell `bed`), clips under 1°/s of body
+motion (blinks and squints: the face, or nothing), clips under 0.2 s, repeats of a performance already
+listed (same label, length and activity), and clips with no file. Clips on other signatures are never
+offered: they need a retarget, which writes the catalog, and a preview must not. Measured on Teacher's rig:
+459 bind, 22 shipped + 271 fit + 1 retargeted are offered, and 165 are left out (119 props, 24 short, 16
+repeats, 6 still).
+
+The clip is bound the way the room binds it: `retargetClip` in `assets3d.js` ports `client/figure-clip.js`
+rule for rule (keep the two in step). A splat avatar is skinned as the headset skins it: the build's
+`skin.bin` is loaded when a clip is first chosen, rounded to Spark's 8-bit weights (`writeSkin`), and each
+frame hands Spark every joint's move from rest, sending the bones only when one moved. Switching builds
+while a clip plays skins the new build before it is shown. Measured: Teacher's `2_action` binds 226 of 564
+tracks (the rest are constant scale and position), and bikini2's `1_action (9045c00ab5)` 53 of 53.
+⤢ widens the panel over the results. three.js r180 is vendored under `static/vendor/three/` (MIT), with
+GLTFLoader, OrbitControls and the meshopt decoder, and Spark 2.4 under `static/vendor/spark/` (MIT, the
+client's own copy). r180 because Spark needs three ≥ r180; splat-lab runs the same pair.
+
+**A splat avatar is drawn the way the headset draws it** (`SplatViewer`, after `client/splat-avatar.js`):
+the GLB's skeleton is loaded, its bounds-box mesh hidden, and the `.ply` added under `splat_root` with the
+client's SparkRenderer settings (`covSplats`, `accumExtSplats`, `minAlpha` 1/255) and its tight-extent
+patch to Spark's vertex shader. The info line flags it if Spark's shader has moved and the patch missed. At
+rest every bone matrix is the identity, so no skinning is set up; posing one with a clip is phase 4. The
+half-float blend pass is not needed: it fixes 8-bit blending in the Quest's XR layer, and a desktop canvas
+is already smooth. Measured on bikini2: 159,325 splats loaded in 0.9 s through the proxy. Cards show a
+splat avatar's splat count, since its `tris` is the 12-triangle proxy.
+
+### 7.4 Rendered thumbnails
+
+**Models and clips have no picture to shrink, and the server has no GPU, so the page draws them.** The
+listing says which model and clip rows already have one stored at the page's revision (`thumb`, from
+`/admin/assets?thumb_rev=`), so a stored one is a plain `<img>` and nothing is probed. The rest are drawn one
+at a time with the same viewer as the detail panel, in an off-screen 480×300 box at pixel ratio 1. Each is
+PUT to the world server, which re-encodes it (WEBP, PNG or JPEG in; at most 1 MB and 1024 px) into
+`<cache_dir>/thumbs/<id>-r<rev>.webp`.
+
+**The order follows the view, as PhotoBrowser's does** (`thumbqueue.js`, after its `src/queue.rs`; tests in
+`tests/js/thumbqueue.test.js`). Every time the results scroll or resize, the page re-plans: the cards on
+screen first, then a page below, then a page above, nearest first. While nothing more urgent waits, it
+reads ahead further out, two below for each one above (scrolling mostly goes down), up to `READ_AHEAD` (96)
+in all. A card that leaves the plan before its turn is not drawn. Nothing is drawn while the list view is
+shown, the panel is widened, or the tab is hidden. Measured scrolled to the middle of 200 clips: the 20 on
+screen (76–95) were drawn first, then 96–115, then 75 down to 56.
+
+- **A model** at rest, framed like the turntable, without its own clip. A splat avatar uses its 40k build
+  and waits 45 frames for Spark's sort.
+- **A clip** as the stick figure at its most expressive frame: the sample whose head, hands and feet
+  (relative to the hips) are furthest from the clip's average pose. Frame 0 would show every clip as the
+  same stance. The faint "other bones" layer is left out, because hair and skirt tangle at this size.
+- **`THUMB_REV`** (`assets.js`) names the look. Bump it when framing, colours or the choice of frame
+  change: the server keys files by revision, so every thumbnail redraws on next look. Old files are only
+  cache.
+- A render that fails leaves the glyph for the session, and the detail panel says why. Causes: no geometry,
+  no animation, a skeleton the server refuses, or an object animation (a fan's blades: nodes that move with
+  no bones between them, so there is no figure to draw).
+- Measured on the dev catalog in headless Chrome (software GL): 16 model cards in ~140 s, 16 clips in 18 s.
+  A real GPU is faster. Each asset is drawn once per revision, by whichever page sees it first.
+
+The PUT is the one write ops forwards (`WORLD_THUMB_PUT`): that route only, bodies over 1 MB refused at
+ops as well. Only `model` and `animation` rows take one.

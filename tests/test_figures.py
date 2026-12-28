@@ -1112,3 +1112,58 @@ def test_a_figure_with_nothing_removable_says_WHY_and_points_elsewhere():
     # No parts information at all — say nothing rather than claim there is nothing.
     quiet = figure_description(label="Plain", bones={"hips": 1}, has_map=True)
     assert "removable" not in quiet.lower()
+
+
+# ---- a clip whose REST pose lies down still has a signature (RIG_SIG_REV 4) --------------------------
+
+def _mixamo(lying: bool, *, figure: bool = False) -> dict:
+    """A mixamo-named humanoid. `lying` tips the hips 135° about X — the shape of an export whose rest
+    pose is the clip's opening frame (Blondie's and Bianca's clips). `figure` adds a mesh and a skin."""
+    nodes, idx = [], {}
+
+    def add(name, t, children=(), **extra):
+        idx[name] = len(nodes)
+        nodes.append({"name": name, "translation": list(t), "children": [idx[c] for c in children], **extra})
+
+    add("Head", (0, 0.2, 0)); add("Neck", (0, 0.1, 0), ["Head"])
+    for S, x in (("Left", 1), ("Right", -1)):
+        add(f"{S}Hand", (x * 0.25, 0, 0)); add(f"{S}ForeArm", (x * 0.25, 0, 0), [f"{S}Hand"])
+        add(f"{S}Arm", (x * 0.1, 0, 0), [f"{S}ForeArm"]); add(f"{S}Shoulder", (x * 0.05, 0.15, 0), [f"{S}Arm"])
+        add(f"{S}Foot", (0, -0.45, 0)); add(f"{S}Leg", (0, -0.45, 0), [f"{S}Foot"])
+        add(f"{S}UpLeg", (x * 0.1, -0.05, 0), [f"{S}Leg"])
+    add("Spine1", (0, 0.2, 0), ["Neck", "LeftShoulder", "RightShoulder"])
+    add("Spine", (0, 0.15, 0), ["Spine1"])
+    hips = {"rotation": [0.9238795, 0, 0, 0.3826834]} if lying else {}   # 135° about X: spine below hips
+    add("Hips", (0, 0.1 if lying else 1.0, 0), ["Spine", "LeftUpLeg", "RightUpLeg"], **hips)
+    doc = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [idx["Hips"]]}], "nodes": nodes,
+           "animations": [{"samplers": [{"input": 0, "output": 1}],
+                           "channels": [{"sampler": 0, "target": {"node": i, "path": "rotation"}}
+                                        for i in range(len(nodes))]}]}
+    if figure:
+        doc["meshes"] = [{"primitives": [{"attributes": {}}]}]
+        doc["skins"] = [{"joints": list(range(len(nodes)))}]
+    return doc
+
+
+def test_a_lying_clip_is_fingerprinted_from_its_names():
+    from conjure.figures import best_humanoid, clip_name_map, is_clip_doc, rig_signature
+    upright, lying = _mixamo(False), _mixamo(True)
+    assert is_clip_doc(lying) and best_humanoid(lying)[0] is None          # validate() refuses the rest
+    assert set(REQUIRED_BONES) <= set(clip_name_map(lying))
+    assert rig_signature(lying) == rig_signature(upright) is not None      # same spelling, same signature
+
+
+def test_a_lying_figure_is_still_refused():
+    """The fallback is for clips. On a figure, what validate() objects to is a real defect."""
+    from conjure.figures import clip_name_map, is_clip_doc, rig_signature
+    fig = _mixamo(True, figure=True)
+    assert not is_clip_doc(fig) and clip_name_map(fig) == {} and rig_signature(fig) is None
+
+
+def test_the_name_fallback_needs_every_required_bone():
+    from conjure.figures import clip_name_map, rig_signature
+    doc = _mixamo(True)
+    for n in doc["nodes"]:
+        if n["name"] == "LeftForeArm":
+            n["name"] = "LeftElbowThing"
+    assert clip_name_map(doc) == {} and rig_signature(doc) is None

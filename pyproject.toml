@@ -76,7 +76,8 @@ build-backend = "setuptools.build_meta"
 packages = ["conjure", "conjure.ops"]
 
 [tool.setuptools.package-data]
-"conjure.ops" = ["static/*", "static/vendor/*"]
+"conjure.ops" = ["static/*", "static/vendor/*", "static/vendor/three/*", "static/vendor/three/addons/*/*",
+                "static/vendor/spark/*"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

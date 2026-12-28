@@ -14,3 +14,6 @@ same three revision.
 
 When Spark moves, check `client/splat-avatar.js` `tightExtent`: it patches Spark's splat vertex shader at
 the line `adjustedStdDev = maxStdDev;` (`tests/js/splat-avatar.test.js` fails if that line is gone).
+
+The ops dashboard keeps its own copy of Spark (`conjure/ops/static/vendor/spark/`, same 2.4.0 file) with three r180.
+Update both together.

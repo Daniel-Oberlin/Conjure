@@ -832,6 +832,47 @@ def _world_refs() -> tuple[set, int, Optional[str]]:
     return refs, scanned, None
 
 
+def asset_uses(asset_id: str) -> dict:
+    """Where `asset_id` is placed → `{uses: [...], docs, error}` — the ops Assets tab's "used in".
+
+    The same schema-agnostic walk as `_world_refs` (any `/assets/<id>` string), kept per DOCUMENT and per
+    ENTITY rather than unioned, because the question here is "what breaks if this goes", which a keep-set
+    cannot answer. A world reads as its name and canonical path; any other document that references the
+    asset (a space's surface styling, a session's state) is reported by its path under `users/`, so
+    nothing that holds a reference is left out just because it is not a world.
+
+    Reads what is on DISK: the live world reaches it within one autosave, so a placement made seconds ago
+    can be missing. Said in the result rather than papered over."""
+    h = _h()
+    users = Path(getattr(h.sessions, "root", None) or h.USERS_DIR)
+    uses: list[dict] = []
+    scanned = 0
+    for doc_path in sorted(users.rglob("*.json")) if users.is_dir() else []:
+        try:
+            doc = json.loads(doc_path.read_text())
+        except (OSError, ValueError) as exc:
+            return {"ok": False, "error": f"unreadable {doc_path.name} ({exc})", "uses": uses, "docs": scanned}
+        scanned += 1
+        if asset_id not in h._referenced_asset_ids(doc):
+            continue
+        rel = doc_path.relative_to(users).parts
+        entities = [str(e.get("id") or "?") for e in (doc.get("entities") or []) if isinstance(e, dict)
+                    and asset_id in h._referenced_asset_ids(e)] if isinstance(doc, dict) else []
+        env = asset_id in h._referenced_asset_ids(doc.get("environment") or {}) if isinstance(doc, dict) else False
+        # <user>/agents/<agent>/sessions/<sid>/worlds/<wid>.json — a world.
+        if len(rel) == 7 and rel[1] == "agents" and rel[3] == "sessions" and rel[5] == "worlds":
+            loc = Loc("world", user=rel[0], agent=rel[2], sid=rel[4], name=doc_path.stem)
+            live = (loc.scope == h.active_scope and loc.sid == h.active_sid and loc.name == h.active_world)
+            uses.append({"kind": "world", "path": loc_path(loc), "display": display_path(loc),
+                         "label": label_of(loc), "scope": loc.scope, "live": live,
+                         "entities": entities, "environment": env})
+        else:
+            uses.append({"kind": "document", "path": "/".join(rel), "display": "/".join(rel),
+                         "label": doc_path.name, "scope": "", "live": False,
+                         "entities": entities, "environment": env})
+    return {"ok": True, "uses": uses, "docs": scanned}
+
+
 # Above this share of local rows, "their files are gone" is far likelier to mean the asset folder is the
 # wrong one (an unmounted volume, a mis-set data dir) than that someone deleted them, and the sweep would
 # empty the catalog. Small catalogs are exempt — losing 3 of 4 files by hand is plausible.

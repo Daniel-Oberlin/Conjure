@@ -1315,6 +1315,13 @@ def _refresh_clip_sig(asset_id: str, attrs: dict, force: bool = False) -> dict:
     """
     if not force and attrs.get("rig_sig_rev") == RIG_SIG_REV:
         return attrs
+    # A RETARGETED clip's signature is its TARGET's, assigned when it was made, and cannot be re-derived:
+    # its bytes are flat rotation tracks keyed by the target's bone names, with no hierarchy, so they
+    # fingerprint to nothing. Re-deriving cleared eleven of them on the dry run for RIG_SIG_REV 4 (and the
+    # empty `2_idle (c6e3c61972)` rows suggest rev 3 already did), cutting each off from its figure until it
+    # was retargeted again. Its validity is RETARGET_REV's question, not this pass's.
+    if attrs.get("retargeted_from"):
+        return attrs
     path = ASSET_CACHE / asset_id
     if not path.exists():
         return attrs
@@ -3557,6 +3564,184 @@ async def admin_delete(req: AdminPath, request: Request) -> dict:
         return namespace.delete(loc)
     except ValueError as exc:
         return {"ok": False, "error": str(exc)}
+
+
+# ---- the ops Assets tab (docs/specs/ops.md §7) -------------------------------------------------------
+#
+# Operator reads over the WHOLE catalog, every owner at once. Like the rest of /admin these trust their
+# caller; ops is the gate (its token), and it forwards only GETs to these routes and to /assets/<id>.
+
+_THUMB_KINDS = {"image", "skybox", "grounded_skybox", "photo"}
+_THUMB_WIDTHS = (160, 320, 640)
+THUMB_DIR = CACHE_ROOT / "thumbs"          # disposable: an id is a content address, so a thumb never stales
+
+
+def _asset_or_404(asset_id: str) -> dict:
+    if "/" in asset_id or ".." in asset_id:
+        raise HTTPException(status_code=400, detail="bad asset id")
+    rec = library.get(asset_id) if library else None
+    if rec is None:
+        raise HTTPException(status_code=404, detail=f"no asset {asset_id}")
+    return rec
+
+
+@app.get("/admin/assets")
+async def admin_assets(kind: Optional[str] = None, owner: Optional[str] = None, q: Optional[str] = None,
+                       favorite: bool = False, retired: bool = False, sort: str = "recent",
+                       limit: int = 200, offset: int = 0, thumb_rev: int = 1) -> dict:
+    """One page of the catalog across every owner, with facet counts (`library.browse`). A model or clip row
+    says whether its rendered thumbnail at `thumb_rev` is stored (`thumb`), so the page can plan which to
+    draw without asking for each (ops.md §7.4)."""
+    if library is None:
+        return {"ok": False, "error": "no library"}
+    page = library.browse(kind=kind or None, owner=owner or None, text=q, favorite=favorite,
+                          retired=retired, sort=sort, limit=limit, offset=offset)
+    if 1 <= thumb_rev <= 9999:
+        for row in page["rows"]:
+            if row.get("kind") in _RENDERED_KINDS:
+                row["thumb"] = _rendered_thumb_path(row["id"], thumb_rev).is_file()
+    return {"ok": True, **page, "facets": library.facets(retired=retired), "offset": offset}
+
+
+@app.get("/admin/assets/{asset_id}")
+async def admin_asset(asset_id: str) -> dict:
+    """One asset in full: the row, its attributes, owners, aliases, links (with the other end's label and
+    kind), what it replaced and what replaced it, its file, and where it is placed."""
+    rec = _asset_or_404(asset_id)
+    try:
+        attrs = json.loads(rec.get("attributes") or "{}")
+    except ValueError:
+        attrs = {}
+    links = []
+    for edge in library.relations_of(asset_id):
+        other = library.get(edge["other"]) or {}
+        links.append({**edge, "label": (other.get("label") or "").strip(), "kind": other.get("kind"),
+                      "missing": not other})
+    path = ASSET_CACHE / (rec.get("filename") or asset_id)
+    try:
+        st = path.stat()
+        file = {"name": path.name, "exists": True, "size": st.st_size, "mtime": st.st_mtime}
+    except OSError:
+        file = {"name": path.name, "exists": False}
+    params = rec.get("params_json")
+    row = {k: v for k, v in rec.items() if k not in ("attributes", "params_json")}
+    try:
+        row["params"] = json.loads(params) if params else None
+    except ValueError:
+        row["params"] = params
+    return {"ok": True, "asset": row, "attributes": attrs, "owners": library.owners(asset_id),
+            "aliases": library.aliases_of(asset_id), "links": links,
+            "replaced": [{"id": r["id"], "label": r.get("label")} for r in library.superseded(asset_id)],
+            "file": file, "real_person": _is_real_person(rec),
+            "used": await asyncio.to_thread(namespace.asset_uses, asset_id)}
+
+
+@app.get("/admin/assets/{asset_id}/skeleton")
+async def admin_asset_skeleton(asset_id: str) -> dict:
+    """The stick-figure drawing plan for a clip (`skeleton_view`)."""
+    _asset_or_404(asset_id)
+    from .skeleton_view import skeleton_view
+    return await asyncio.to_thread(skeleton_view, asset_id, library, ASSET_CACHE)
+
+
+@app.get("/admin/assets/{asset_id}/clips")
+async def admin_asset_clips(asset_id: str, all: bool = False) -> dict:
+    """The clips the Assets tab offers to play on a model, ranked and filtered (`clip_choice.rank`): what
+    shipped with it, then what fits its rig, then what was retargeted for it, with what was left out
+    counted by reason. Read-only: a clip on another rig needs a retarget, and a preview never makes one."""
+    rec = _asset_or_404(asset_id)
+    if rec.get("kind") != "model":
+        return {"ok": False, "error": "only a model plays clips"}
+    from .clip_choice import rank
+    data = await asyncio.to_thread(library.clips_for_model, asset_id)
+    return {"ok": True, **rank(data, ASSET_CACHE, all=all)}
+
+
+def _make_thumb(src, dst, width: int) -> None:
+    from PIL import Image
+    with Image.open(src) as im:
+        im.thumbnail((width, width * 4))                # width-bound: a skybox stays 2:1
+        if im.mode not in ("RGB", "RGBA"):
+            im = im.convert("RGBA" if "A" in im.getbands() else "RGB")
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dst.with_suffix(".tmp")
+        im.save(tmp, "WEBP", quality=82)
+        tmp.replace(dst)
+
+
+# Models and clips have no picture to shrink, and the server has no GPU to draw one. The ops page renders
+# it (the same viewer as the detail panel, off-screen) and stores it here, once per asset per `rev`: the id
+# is a content address, so only a change in how the page DRAWS can stale a thumb, and the page names that
+# revision. Disposable like every thumb: delete the folder and the next look redraws them.
+_RENDERED_KINDS = {"model", "animation"}
+_RENDERED_MAX_BYTES = 1 << 20
+_RENDERED_MAX_SIDE = 1024
+
+
+def _rendered_thumb_path(asset_id: str, rev: int) -> Path:
+    if not 1 <= rev <= 9999:
+        raise HTTPException(status_code=400, detail="rev out of range")
+    return THUMB_DIR / f"{Path(asset_id).stem}-r{rev}.webp"
+
+
+def _store_rendered_thumb(data: bytes, dst: Path) -> None:
+    """Re-encode what the page sent, never write its bytes as given: whatever arrives is decoded as an
+    image, bounded, and saved as a fresh WEBP."""
+    import io
+    from PIL import Image
+    with Image.open(io.BytesIO(data)) as im:
+        if im.format not in ("WEBP", "PNG", "JPEG"):
+            raise ValueError(f"not a WEBP, PNG or JPEG ({im.format})")
+        if max(im.size) > _RENDERED_MAX_SIDE:
+            raise ValueError(f"{im.size[0]}×{im.size[1]} is larger than {_RENDERED_MAX_SIDE} px")
+        im = im.convert("RGB")
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dst.with_suffix(".tmp")
+        im.save(tmp, "WEBP", quality=82)
+        tmp.replace(dst)
+
+
+@app.put("/admin/assets/{asset_id}/thumb")
+async def admin_asset_thumb_put(asset_id: str, request: Request, rev: int = 1) -> dict:
+    """Store the ops page's rendering of a model or clip (docs/specs/ops.md §7.4)."""
+    rec = _asset_or_404(asset_id)
+    if rec.get("kind") not in _RENDERED_KINDS:
+        raise HTTPException(status_code=400, detail="only models and clips take a rendered thumbnail")
+    dst = _rendered_thumb_path(asset_id, rev)
+    data = await request.body()
+    if not data or len(data) > _RENDERED_MAX_BYTES:
+        raise HTTPException(status_code=413, detail=f"a thumbnail is 1 byte to {_RENDERED_MAX_BYTES} bytes")
+    try:
+        await asyncio.to_thread(_store_rendered_thumb, data, dst)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=415, detail=f"not a usable image: {exc}") from exc
+    return {"ok": True, "rev": rev, "bytes": dst.stat().st_size}
+
+
+@app.get("/admin/assets/{asset_id}/thumb")
+async def admin_asset_thumb(asset_id: str, w: int = 320, rev: int = 1) -> FileResponse:
+    """A small WEBP of an image-kind asset, cached under the disposable cache (never the asset store: `gc`
+    reads that directory, and a skybox is up to 8K wide — the grid would load megabytes per tile). For a
+    model or clip, the page's stored rendering at `rev`, or 404 until one has been rendered."""
+    rec = _asset_or_404(asset_id)
+    if rec.get("kind") in _RENDERED_KINDS:
+        dst = _rendered_thumb_path(asset_id, rev)
+        if not dst.is_file():
+            raise HTTPException(status_code=404, detail="not rendered yet")
+        return FileResponse(dst, media_type="image/webp", headers={"Cache-Control": "max-age=86400"})
+    if rec.get("kind") not in _THUMB_KINDS:
+        raise HTTPException(status_code=404, detail="no thumbnail for this kind")
+    width = min(_THUMB_WIDTHS, key=lambda x: abs(x - w))
+    src = ASSET_CACHE / (rec.get("filename") or asset_id)
+    if not src.is_file():
+        raise HTTPException(status_code=404, detail="asset file missing")
+    dst = THUMB_DIR / f"{Path(asset_id).stem}-{width}.webp"
+    if not dst.is_file():
+        try:
+            await asyncio.to_thread(_make_thumb, src, dst, width)
+        except OSError as exc:                            # not an image Pillow can read
+            raise HTTPException(status_code=415, detail=f"cannot thumbnail: {exc}") from exc
+    return FileResponse(dst, media_type="image/webp", headers={"Cache-Control": "max-age=86400"})
 
 
 def _reanchor_moved_content_ops(applied_ops: list[dict]) -> list[dict]:

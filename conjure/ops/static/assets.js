@@ -1,0 +1,599 @@
+// The ops Assets tab (docs/specs/ops.md §7): the whole catalog, every owner at once. Read-only in this
+// phase. Everything comes from the world server through ops' /api/world/ forwarder.
+import { ClipViewer, ModelViewer, SkyViewer, SplatViewer, renderThumb } from "./assets3d.js";
+import { ThumbQueue, priorityOrder, readAhead } from "./thumbqueue.js";
+
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const W = (p) => "/api/world/" + p;
+const bytesURL = (id) => W("assets/" + encodeURIComponent(id));
+const THUMB = new Set(["image", "skybox", "grounded_skybox", "photo"]);
+const LISTY = new Set(["audio", "set"]);                         // no picture to show: a list reads better
+const RENDERED = new Set(["model", "animation"]);                  // pictured by this page, kept by the server (§7.4)
+const SKY = new Set(["skybox", "grounded_skybox"]);
+// What a rendered thumbnail looks like. Bump it when that changes (framing, colours, which frame of a clip):
+// the server keeps one file per asset per revision, so every thumbnail redraws on next look.
+const THUMB_REV = 1;
+const GLYPH = { model: "◇", animation: "≋", audio: "♪", set: "▦", image: "▣", skybox: "◯", grounded_skybox: "◒", photo: "▣" };
+const PAGE = 200;
+
+const st = { full: false, kind: "", owner: "", q: "", sort: "recent", favorite: false, retired: false, view: "auto",
+             rows: [], total: 0, facets: null, sel: null, wide: false, error: "" };
+let root = null, viewer = null, reqSeq = 0, detailSeq = 0;
+
+async function get(path) {
+  const r = await fetch(path);
+  if (r.status === 401) { location.href = "/login"; throw new Error("signed out"); }
+  const j = await r.json().catch(() => ({ ok: false, error: r.statusText }));
+  if (!r.ok || j.ok === false) throw new Error(j.error || j.detail || r.statusText);
+  return j;
+}
+
+// ------------------------------------------------------------------------------------------ formatting
+const short = (scope) => (scope || "?").replace("/agents/", "/");
+const fmtSec = (s) => (s == null ? "" : s < 10 ? s.toFixed(1) + " s" : Math.round(s) + " s");
+const fmtBytes = (n) => (n == null ? "" : n < 1024 ? n + " B" : n < 1 << 20 ? (n / 1024).toFixed(0) + " KB" : (n / (1 << 20)).toFixed(1) + " MB");
+function fmtAgo(t) {
+  if (!t) return "never";
+  const s = Date.now() / 1000 - t;
+  if (s < 3600) return Math.max(1, Math.round(s / 60)) + " min ago";
+  if (s < 86400) return Math.round(s / 3600) + " h ago";
+  if (s < 86400 * 60) return Math.round(s / 86400) + " d ago";
+  return new Date(t * 1000).toISOString().slice(0, 10);
+}
+function facts(r) {                                  // the one line under a name
+  const a = r.attrs || {};
+  switch (r.kind) {
+    case "animation": return [fmtSec(a.duration_s), a.clip_kind, a.activity_deg_s != null ? Math.round(a.activity_deg_s) + "°/s" : "", a.rig_sig || "no rig sig"].filter(Boolean).join(" · ");
+    case "audio": return [fmtSec(a.duration_s), a.role].filter(Boolean).join(" · ");
+    case "model": return [a.rigged ? "rigged" : "",
+                          a.splats ? a.splats.toLocaleString() + " splats" : a.tris ? a.tris.toLocaleString() + " tris" : "",
+                          a.rig_sig].filter(Boolean).join(" · ");
+    case "set": return `${r.links} links`;
+    default: return r.width ? `${r.width}×${r.height}${r.transparent ? " · alpha" : ""}` : "";
+  }
+}
+function badges(r) {
+  const a = r.attrs || {}, out = [];
+  if (r.favorite) out.push('<span class="tag warn" title="favorite">★</span>');
+  if (a.real_person) out.push('<span class="tag bad" title="a real person: private use only">real person</span>');
+  if (!r.public) out.push('<span class="tag">private</span>');
+  if (r.voiced) out.push('<span class="tag info">voice</span>');
+  if (a.retargeted_from) out.push('<span class="tag">retarget</span>');
+  if (r.superseded_by) out.push('<span class="tag">retired</span>');
+  return out.join("");
+}
+
+// ------------------------------------------------------------------------------------------- shell
+function build() {
+  root = $("#pane-assets");
+  root.innerHTML = `
+    <div class="as-bar">
+      <input type="search" id="as-q" placeholder="search label, prompt, tags, notes, id…" spellcheck="false">
+      <select id="as-owner" title="owner"></select>
+      <select id="as-sort" title="order">
+        <option value="recent">newest</option><option value="used">last used</option><option value="uses">most used</option>
+        <option value="label">name</option><option value="kind">kind</option></select>
+      <label title="favorites only"><input type="checkbox" id="as-fav"> ★</label>
+      <label title="show retired (superseded) rows instead of live ones"><input type="checkbox" id="as-retired"> retired</label>
+      <span class="as-views"><button class="small ghost" data-view="grid" title="grid">▦</button><button class="small ghost" data-view="list" title="list">☰</button></span>
+      <span id="as-count" class="sub"></span>
+    </div>
+    <div class="as-kinds" id="as-kinds"></div>
+    <div class="as-body">
+      <div class="as-results" id="as-results"></div>
+      <aside class="as-detail" id="as-detail"><div class="as-empty">Pick an asset to see it in full.</div></aside>
+    </div>`;
+  let deb;
+  $("#as-q").addEventListener("input", (e) => { clearTimeout(deb); deb = setTimeout(() => { st.q = e.target.value; reload(); }, 200); });
+  $("#as-owner").onchange = (e) => { st.owner = e.target.value; reload(); };
+  $("#as-sort").onchange = (e) => { st.sort = e.target.value; reload(); };
+  $("#as-fav").onchange = (e) => { st.favorite = e.target.checked; reload(); };
+  $("#as-retired").onchange = (e) => { st.retired = e.target.checked; reload(); };
+  root.addEventListener("click", (e) => {
+    const v = e.target.closest("[data-view]"); if (v) { st.view = v.dataset.view; syncHash(); renderResults(); return; }
+    const k = e.target.closest("[data-kind]"); if (k) { st.kind = k.dataset.kind; reload(); return; }
+    const more = e.target.closest("[data-more]"); if (more) { load(true); return; }
+    const a = e.target.closest("[data-asset]"); if (a) { e.preventDefault(); select(a.dataset.asset); return; }
+    if (e.target.closest("[data-wide]")) setWide(!st.wide);
+  });
+  root.addEventListener("dblclick", (e) => {
+    if (e.target.closest(".as-clipbar, .as-figbar, select, input, button, a[href]:not([data-asset])")) return;
+    const a = e.target.closest("#as-results [data-asset]");
+    if (a) { e.preventDefault(); if (a.dataset.asset !== st.sel) select(a.dataset.asset); setFull(true); return; }
+    if (e.target.closest("#as-preview") && st.sel) { e.preventDefault(); setFull(!st.full); }
+  });
+  // Image events do not bubble; capture does. A stored thumbnail that has gone (the cache was cleared) is
+  // drawn again.
+  root.addEventListener("load", (e) => { if (e.target.dataset?.render) e.target.classList.add("ok"); }, true);
+  root.addEventListener("error", (e) => {
+    const id = e.target.dataset?.render, row = id && st.rows.find((r) => r.id === id);
+    if (row?.thumb) { row.thumb = false; tq.release(id); e.target.removeAttribute("src"); replan(); }
+  }, true);
+  $("#as-results").addEventListener("scroll", replan, { passive: true });
+  new ResizeObserver(replan).observe($("#as-results"));
+}
+
+// ----------------------------------------------------------------------------- rendered thumbnails (§7.4)
+// What to draw next is re-planned every time the view moves (thumbqueue.js, after PhotoBrowser): the cards on
+// screen, then a page below, then a page above, then further out, two below for each one above. The listing
+// says which are already stored (`thumb`), so nothing is asked for twice and a stored one is a plain <img>.
+const READ_AHEAD = 96;                         // with the urgent three pages: a few more, not the catalog (each is a download)
+const tq = new ThumbQueue();
+let thumbBusy = false, planPending = false;
+const thumbImgs = (id) => [...root.querySelectorAll("img[data-render]")].filter((i) => i.dataset.render === id);
+
+// The loaded rows on screen in the results, as positions `[start, end)`.
+function visibleRange() {
+  const el = $("#as-results"), cards = el.querySelectorAll(".as-card");
+  const box = el.getBoundingClientRect();
+  let start = -1, end = -1;
+  for (let k = 0; k < cards.length; k++) {
+    const r = cards[k].getBoundingClientRect();
+    if (r.bottom > box.top && r.top < box.bottom) { if (start < 0) start = k; end = k + 1; }
+    else if (start >= 0) break;
+  }
+  return start < 0 ? [0, 0] : [start, end];
+}
+function planThumbs() {
+  planPending = false;
+  if (!root || viewMode() !== "grid" || st.wide || !root.closest(".pane.active")) { tq.setOrder([]); return; }
+  const [start, end] = visibleRange(), n = st.rows.length, page = Math.max(4, end - start);
+  const order = priorityOrder(n, start, end, page).concat(readAhead(n, start, end, page, READ_AHEAD));
+  tq.setOrder(order.map((k) => st.rows[k]).filter((r) => RENDERED.has(r.kind) && !r.thumb).map((r) => r.id));
+  pumpThumbs();
+}
+const replan = () => { if (!planPending) { planPending = true; requestAnimationFrame(planThumbs); } };
+async function pumpThumbs() {
+  if (thumbBusy) return;
+  thumbBusy = true;
+  try {
+    for (let id; (id = tq.claim()) !== null;) {
+      try {
+        const blob = await drawThumb(id);
+        const put = await fetch(W(`admin/assets/${encodeURIComponent(id)}/thumb?rev=${THUMB_REV}`),
+                                { method: "PUT", body: blob, headers: { "content-type": "image/webp" } });
+        if (!put.ok) console.warn("[assets] thumbnail not stored", id, put.status);
+        tq.finish(id, true);
+        const row = st.rows.find((r) => r.id === id); if (row && put.ok) row.thumb = true;
+        const url = URL.createObjectURL(blob);
+        thumbImgs(id).forEach((i) => { i.src = url; });
+      } catch (err) {
+        tq.finish(id, false);                     // the glyph stays; the detail panel says why
+        console.warn("[assets] no thumbnail for", id, err.message || err);
+        thumbImgs(id).forEach((i) => i.remove());
+      }
+    }
+  } finally { thumbBusy = false; }
+}
+async function drawThumb(id) {
+  const row = st.rows.find((r) => r.id === id) || (await get(W(`admin/assets/${encodeURIComponent(id)}`))).asset;
+  if (row.kind === "animation") {
+    const sk = await get(W(`admin/assets/${encodeURIComponent(id)}/skeleton`));
+    return renderThumb("animation", { skeleton: sk, urlFor: bytesURL });
+  }
+  // A splat avatar's files are in its full attributes, which the listing summarises to a count.
+  const splat = row.attrs?.splats ? (await get(W(`admin/assets/${encodeURIComponent(id)}`))).attributes.splat : null;
+  return renderThumb("model", { glbUrl: bytesURL(id), urlFor: bytesURL, splat });
+}
+
+// The link says what is on screen: `#assets/<id>?kind=animation&q=jane`, so a view can be bookmarked or sent.
+const FILTERS = ["kind", "owner", "q", "sort", "favorite", "retired", "view"];
+function hashFor() {
+  const p = new URLSearchParams();
+  for (const k of FILTERS) { const v = st[k]; if (v && !(k === "sort" && v === "recent") && !(k === "view" && v === "auto")) p.set(k, v === true ? "1" : v); }
+  const q = p.toString();
+  return "#assets" + (st.sel ? "/" + encodeURIComponent(st.sel) : "") + (q ? "?" + q : "");
+}
+const syncHash = () => { if (location.hash.startsWith("#assets") && location.hash !== hashFor()) history.replaceState(null, "", hashFor()); };
+const reload = () => { syncHash(); load(false); };
+async function load(more) {
+  const seq = ++reqSeq;
+  const p = new URLSearchParams({ sort: st.sort, limit: PAGE, offset: more ? st.rows.length : 0, thumb_rev: THUMB_REV });
+  if (st.kind) p.set("kind", st.kind);
+  if (st.owner) p.set("owner", st.owner);
+  if (st.q.trim()) p.set("q", st.q.trim());
+  if (st.favorite) p.set("favorite", "true");
+  if (st.retired) p.set("retired", "true");
+  try {
+    const r = await get(W("admin/assets?" + p));
+    if (seq !== reqSeq) return;                       // a newer filter won
+    st.rows = more ? st.rows.concat(r.rows) : r.rows; st.total = r.total; st.facets = r.facets; st.error = "";
+  } catch (err) {
+    if (seq !== reqSeq) return;
+    st.error = err.message; st.rows = []; st.total = 0;
+  }
+  renderFacets(); renderResults();
+}
+
+function renderFacets() {
+  const f = st.facets;
+  if (!f) { $("#as-kinds").innerHTML = ""; return; }
+  const total = Object.values(f.kinds).reduce((a, b) => a + b, 0);
+  $("#as-kinds").innerHTML = [["", "all", total], ...Object.entries(f.kinds).map(([k, n]) => [k, k.replace("_", " "), n])]
+    .map(([k, label, n]) => `<button class="chip ${st.kind === k ? "on" : ""}" data-kind="${esc(k)}">${esc(label)}<small>${n}</small></button>`).join("");
+  const users = {};
+  for (const [s, n] of Object.entries(f.scopes)) { const u = s.split("/")[0]; (users[u] ||= { n: 0, scopes: [] }).n += n; users[u].scopes.push([s, n]); }
+  const sel = $("#as-owner"), opts = [`<option value="">every owner</option>`];
+  for (const [u, { n, scopes }] of Object.entries(users).sort()) {
+    opts.push(`<option value="${esc(u)}">${esc(u)} (${n})</option>`);
+    for (const [s, m] of scopes) opts.push(`<option value="${esc(s)}">&nbsp;&nbsp;${esc(short(s))} (${m})</option>`);
+  }
+  const html = opts.join("");
+  if (sel.dataset.k !== html) { sel.dataset.k = html; sel.innerHTML = html; }
+  sel.value = st.owner;
+  $("#as-retired").nextSibling.textContent = ` retired${f.retired ? ` (${f.retired})` : ""}`;
+}
+
+// Grid by default; a list for kinds with no picture, until the person picks one themselves.
+function viewMode() { return st.view !== "auto" ? st.view : LISTY.has(st.kind) ? "list" : "grid"; }
+
+function renderResults() {
+  const el = $("#as-results"), mode = viewMode();
+  root.querySelectorAll("[data-view]").forEach((b) => b.classList.toggle("on", b.dataset.view === mode));
+  $("#as-count").textContent = st.error ? "" : `${st.rows.length < st.total ? st.rows.length + " of " : ""}${st.total} asset${st.total === 1 ? "" : "s"}`;
+  if (st.error) { el.innerHTML = `<div class="as-empty">${/down|502/.test(st.error) ? "The world server is down — start it to browse the library." : esc(st.error)}</div>`; return; }
+  if (!st.rows.length) { el.innerHTML = `<div class="as-empty">Nothing matches.</div>`; return; }
+  const more = st.rows.length < st.total ? `<button class="as-more" data-more>show ${Math.min(PAGE, st.total - st.rows.length)} more</button>` : "";
+  if (mode === "grid") {
+    el.innerHTML = `<div class="as-grid">${st.rows.map((r) => `
+      <a class="as-card ${st.sel === r.id ? "sel" : ""}" href="#assets/${esc(r.id)}" data-asset="${esc(r.id)}">
+        <div class="as-thumb k-${esc(r.kind)}">${THUMB.has(r.kind) ? `<img loading="lazy" src="${W(`admin/assets/${encodeURIComponent(r.id)}/thumb?w=320`)}" alt="">` : `<span class="glyph">${GLYPH[r.kind] || "?"}</span><span class="gk">${esc(r.kind)}</span>${RENDERED.has(r.kind) && !tq.failed(r.id) ? `<img class="r" loading="lazy" data-render="${esc(r.id)}"${r.thumb ? ` src="${W(`admin/assets/${encodeURIComponent(r.id)}/thumb?rev=${THUMB_REV}`)}"` : ""} alt="">` : ""}`}</div>
+        <div class="as-name" title="${esc(r.label)}">${esc(r.label || r.id)}</div>
+        <div class="as-sub">${esc(facts(r))}</div>
+        <div class="as-sub">${esc(short(r.scope))} ${badges(r)}</div>
+      </a>`).join("")}</div>${more}`;
+  } else {
+    el.innerHTML = `<table class="as-table"><tr><th>name</th><th>kind</th><th>details</th><th>owner</th><th>links</th><th>used</th></tr>${st.rows.map((r) => `
+      <tr class="${st.sel === r.id ? "sel" : ""}" data-asset="${esc(r.id)}"><td><span class="as-name">${esc(r.label || r.id)}</span> ${badges(r)}</td>
+      <td class="sub">${esc(r.kind)}</td><td class="mono sub">${esc(facts(r))}</td><td class="mono sub">${esc(short(r.scope))}</td>
+      <td class="mono sub">${r.links || ""}</td><td class="sub">${r.use_count ? r.use_count + "× · " + fmtAgo(r.last_used) : "—"}</td></tr>`).join("")}</table>${more}`;
+  }
+  replan();
+}
+
+// ------------------------------------------------------------------------------------------- detail
+function disposeViewer() { viewer?.dispose(); viewer = null; }
+
+async function select(id, { push = true } = {}) {
+  st.sel = id;
+  root.querySelectorAll(".sel").forEach((e) => e.classList.remove("sel"));
+  root.querySelectorAll(`[data-asset="${CSS.escape(id)}"]`).forEach((e) => e.closest(".as-card, tr")?.classList.add("sel"));
+  if (push) syncHash();
+  const seq = ++detailSeq, el = $("#as-detail");
+  disposeViewer();
+  el.innerHTML = `<div class="as-empty">loading…</div>`;
+  let d;
+  try { d = await get(W("admin/assets/" + encodeURIComponent(id))); } catch (err) { if (seq === detailSeq) el.innerHTML = `<div class="as-empty err">${esc(err.message)}</div>`; return; }
+  if (seq !== detailSeq) return;
+  const a = d.asset, at = d.attributes || {};
+  el.innerHTML = `
+    <div class="as-dhead">
+      <div class="as-dtitle">${esc(a.label || a.id)}</div>
+      <button class="small ghost" data-wide title="widen / narrow the panel">⤢</button>
+    </div>
+    <div class="as-dsub"><span class="tag">${esc(a.kind)}</span>${badges({ ...a, attrs: at, voiced: d.links.some((l) => l.type === "voiced_by" && l.direction === "out") })}<span class="mono sub">${esc(a.id)}</span></div>
+    ${d.real_person ? `<div class="as-note bad">A real person. Their consent covers private use only — never publish this asset or a world holding it.</div>` : ""}
+    <div class="as-fslabel" id="as-fslabel"></div>
+    <div class="as-preview" id="as-preview"></div>
+    ${section("Where it is used", usedHTML(d.used))}
+    ${section("Links", linksHTML(d.links))}
+    ${section("About", kv([
+      ["owner", esc(a.scope)], ["also owned by", esc(d.owners.filter((o) => o !== a.scope).join(", "))],
+      ["visibility", a.public ? "public" : "private"], ["label", esc(a.label)], ["prompt", esc(a.prompt)], ["query", esc(a.query)],
+      ["tags", esc(a.tags)], ["notes", esc(a.notes)], ["rating", a.rating ?? ""], ["aliases", esc(d.aliases.join(", "))],
+      ["provider", esc([a.provider, a.model].filter(Boolean).join(" · "))], ["size", a.width ? `${a.width}×${a.height}` : ""],
+      ["licence", esc(a.licence)], ["credit", esc(a.attribution || a.creator)],
+      ["file", d.file.exists ? `<span class="mono">${esc(d.file.name)}</span> · ${fmtBytes(d.file.size)} · <a href="${bytesURL(a.id)}" target="_blank" download>download</a>` : `<span class="err">missing from the asset store</span>`],
+      ["source", esc(a.source)], ["created", fmtAgo(a.created_at)], ["used", a.use_count ? `${a.use_count}× · last ${fmtAgo(a.last_used)}` : "never"],
+      ["replaced", d.replaced.length ? d.replaced.map((r) => `<a href="#assets/${esc(r.id)}" data-asset="${esc(r.id)}">${esc(r.label || r.id)}</a>`).join(", ") : ""],
+      ["replaced by", a.superseded_by ? `<a href="#assets/${esc(a.superseded_by)}" data-asset="${esc(a.superseded_by)}">${esc(a.superseded_by)}</a>` : ""],
+    ]))}
+    ${Object.keys(at).length ? section(`Attributes · ${Object.keys(at).length}`, kv(Object.entries(at).map(([k, v]) => [esc(k), attrValue(v)])), true) : ""}
+    ${a.params ? section("Parameters", `<pre class="as-pre">${esc(JSON.stringify(a.params, null, 2))}</pre>`, true) : ""}`;
+  preview(d, $("#as-preview", el));
+  fsLabel();
+}
+
+const section = (title, body, closed) => body ? `<details class="as-sec" ${closed ? "" : "open"}><summary>${title}</summary>${body}</details>` : "";
+const kv = (rows) => { const r = rows.filter(([, v]) => v !== "" && v != null); return r.length ? `<div class="kv">${r.map(([k, v]) => `<div class="k">${k}</div><div class="v">${v}</div>`).join("")}</div>` : ""; };
+function attrValue(v) {
+  if (v === null || typeof v !== "object") return esc(String(v));
+  const s = JSON.stringify(v);
+  if (s.length <= 120) return `<span class="mono">${esc(s)}</span>`;
+  const n = Array.isArray(v) ? `${v.length} items` : `${Object.keys(v).length} keys`;
+  return `<details class="as-inline"><summary>${n}</summary><pre class="as-pre">${esc(JSON.stringify(v, null, 2))}</pre></details>`;
+}
+function usedHTML(u) {
+  if (!u) return "";
+  if (u.ok === false) return `<div class="err">${esc(u.error)}</div>`;
+  if (!u.uses.length) return `<div class="sub">Not placed in any world on disk (${u.docs} documents read). The live world reaches disk within one autosave.</div>`;
+  return u.uses.map((x) => `<div class="as-use">${x.live ? '<span class="tag ok">live</span>' : ""}<b>${esc(x.label)}</b>
+    <span class="mono sub">${esc(x.display)}</span>
+    <div class="sub">${x.entities.length ? `${x.entities.length} entit${x.entities.length === 1 ? "y" : "ies"}: <span class="mono">${esc(x.entities.slice(0, 6).join(", "))}${x.entities.length > 6 ? ", …" : ""}</span>` : ""}${x.environment ? `${x.entities.length ? " · " : ""}the environment (sky, ground or surface styling)` : ""}</div></div>`).join("");
+}
+function linksHTML(links) {
+  if (!links.length) return "";
+  const groups = {};
+  for (const l of links) (groups[`${l.direction === "out" ? "→" : "←"} ${l.type}`] ||= []).push(l);
+  return Object.entries(groups).map(([g, ls]) => `<div class="as-lgroup"><div class="as-lhead">${esc(g)} <small>${ls.length}</small></div>
+    <div class="as-links">${ls.map((l) => l.missing ? `<span class="tag bad" title="the other end is gone">${esc(l.other)}</span>`
+      : `<a class="as-link" href="#assets/${esc(l.other)}" data-asset="${esc(l.other)}"><span class="sub">${esc(l.kind)}</span> ${esc(l.label || l.other)}</a>`).join("")}</div></div>`).join("");
+}
+
+// ------------------------------------------------------------------------------------------ previews
+function preview(d, el) {
+  const a = d.asset, id = a.id;
+  if (!d.file.exists && a.kind !== "set") { el.innerHTML = `<div class="as-empty">No file to preview.</div>`; return; }
+  if (SKY.has(a.kind)) {
+    skyPreview(d, el);
+  } else if (THUMB.has(a.kind)) {
+    el.innerHTML = `<a href="${bytesURL(id)}" target="_blank" title="open full size"><img class="as-img" src="${st.full ? bytesURL(id) : W(`admin/assets/${encodeURIComponent(id)}/thumb?w=640`)}" alt=""></a>`;
+  } else if (a.kind === "audio") {
+    el.innerHTML = `<audio controls preload="metadata" src="${bytesURL(id)}"></audio>`;
+  } else if (a.kind === "model" && d.attributes.splat) {
+    splatPreview(d, el);
+  } else if (a.kind === "model") {
+    el.innerHTML = `<div class="as-3d"></div><div class="as-figbar"></div><div class="as-3dinfo sub"></div>`;
+    const info = $(".as-3dinfo", el);
+    const v = viewer = new ModelViewer($(".as-3d", el), bytesURL(id), {
+      onInfo: (i) => { info.innerHTML = i.error ? `<span class="err">${esc(i.error)}</span>` : `${i.meshes} mesh${i.meshes === 1 ? "" : "es"} · ${i.tris.toLocaleString()} tris · ${i.size.map((x) => x.toFixed(2)).join(" × ")}${i.clips ? ` · ${i.clips} clip${i.clips === 1 ? "" : "s"} in the file` : ""}`; },
+      onTime: (t, dur) => figTime(el, t, dur),
+    });
+    figureBar(d, el, v);
+  } else if (a.kind === "animation") {
+    clipPreview(d, el);
+  } else if (a.kind === "set") {
+    const parts = d.links.filter((l) => l.type === "part_of" && l.direction === "in");
+    const byKind = {}; parts.forEach((l) => (byKind[l.kind || "?"] ||= 0, byKind[l.kind || "?"]++));
+    el.innerHTML = `<div class="as-setsum">${parts.length} parts — ${Object.entries(byKind).map(([k, n]) => `${n} ${esc(k)}`).join(" · ")}</div>`;
+  } else {
+    el.innerHTML = `<div class="as-empty">No preview for ${esc(a.kind)}.</div>`;
+  }
+}
+
+// A skybox from the inside, as the room shows it: drag to look around, the wheel zooms.
+function skyPreview(d, el) {
+  const id = d.asset.id, grounded = d.asset.kind === "grounded_skybox", at = d.attributes || {};
+  el.innerHTML = `<div class="as-3d as-sky"></div><div class="as-3dinfo sub">loading the panorama…</div>`;
+  const info = $(".as-3dinfo", el);
+  viewer = new SkyViewer($(".as-3d", el), bytesURL(id), {
+    grounded, height: +at.height > 0 ? +at.height : 1.6, radius: +at.radius > 0 ? +at.radius : 30,
+    onInfo: (i) => {
+      info.innerHTML = i.error ? `<span class="err">${esc(i.error)}</span>`
+        : `${i.width}×${i.height} · ${grounded ? "ground-projected dome, seen from 1.6 m · " : ""}drag to look around, wheel to zoom · <a href="${bytesURL(id)}" target="_blank">open the image</a>`
+          + (i.tooBig ? ` · <span class="err">wider than this GPU's ${i.tooBig}px texture limit: drawn downscaled</span>` : "");
+    },
+  });
+}
+
+// ---- playing clips on a model (§7.3). The list comes ranked from the server (clip_choice.py): what shipped
+// with it, what fits its rig, what was retargeted for it; what would not work or make sense is left out
+// and counted. A model's own animations come first of all, as "in the file".
+const fmtT = (t) => (t || 0).toFixed(2);
+function figTime(el, t, dur) {
+  const sc = el.querySelector('[data-f="scrub"]'), tm = el.querySelector('[data-f="time"]');
+  if (sc && document.activeElement !== sc) { sc.max = dur || 1; sc.value = t; }
+  if (tm) tm.textContent = `${fmtT(t)} / ${fmtT(dur)}`;
+}
+async function figureBar(d, el, v, all = false) {
+  const seq = detailSeq, bar = $(".as-figbar", el);
+  let list;
+  try { list = await get(W(`admin/assets/${encodeURIComponent(d.asset.id)}/clips${all ? "?all=true" : ""}`)); }
+  catch (err) { bar.innerHTML = `<span class="sub err">clips: ${esc(err.message)}</span>`; return; }
+  await v.ready?.catch(() => {});
+  if (seq !== detailSeq || !bar.isConnected) return;
+  const own = v.ownClips || [];
+  const groups = list.groups || [];
+  const total = own.length + groups.reduce((n, g) => n + g.clips.length, 0);
+  const hiddenN = Object.entries(list.hidden || {}).filter(([k]) => k !== "no_file").reduce((n, [, x]) => n + x, 0);
+  if (!total && !hiddenN) { bar.innerHTML = ""; return; }
+  const byId = new Map();
+  const opt = (c) => { byId.set(c.id, c); const bits = [c.source, c.duration_s != null ? fmtSec(c.duration_s) : "", c.voice ? "voice" : "", c.hidden ? `hidden: ${c.hidden}` : ""].filter(Boolean).join(" · ");
+    return `<option value="id:${esc(c.id)}">${esc(c.label)}${bits ? " — " + esc(bits) : ""}</option>`; };
+  const why = Object.entries(list.hidden || {}).map(([k, n]) => `${n} ${{ prop: "want a prop", still: "barely move", short: "too short", duplicate: "repeats", no_file: "have no file" }[k] || k}`).join(", ");
+  bar.innerHTML = `
+    <div class="as-clipbar">
+      <select data-f="clip" title="play a clip on this model">
+        <option value="">no clip — rest pose${total ? ` (${total} to choose from)` : ""}</option>
+        ${own.length ? `<optgroup label="in the file">${own.map((c, k) => `<option value="own:${k}">${esc(c.name || "clip " + (k + 1))} — ${fmtSec(c.duration)}</option>`).join("")}</optgroup>` : ""}
+        ${groups.map((g) => `<optgroup label="${esc(g.title)} · ${g.clips.length}">${g.clips.map(opt).join("")}</optgroup>`).join("")}
+      </select>
+      <button class="small" data-f="play" disabled>▶</button>
+      <input type="range" data-f="scrub" min="0" max="1" step="0.01" value="0">
+      <span class="mono sub" data-f="time">0.00 / 0.00</span>
+      <select data-f="speed" title="speed"><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option></select>
+    </div>
+    <div class="sub as-figwhy"><span data-f="info"></span>${hiddenN ? ` ${esc(why)} — not offered. <a href="#" data-f="all">${all ? "hide them" : "show them"}</a>` : ""}</div>`;
+  const f = (n) => bar.querySelector(`[data-f="${n}"]`), info = f("info");
+  let voice = null;
+  const playBtn = () => { f("play").textContent = v.player?.playing ? "❚❚" : "▶"; f("play").disabled = !v.player?.mixer; };
+  f("clip").addEventListener("change", async (e) => {
+    const val = e.target.value;
+    voice?.pause(); voice = null;
+    if (!val) { v.stopClip(); figTime(el, 0, 0); info.textContent = ""; playBtn(); return; }
+    const c = val.startsWith("own:") ? null : byId.get(val.slice(3));
+    if (c?.voice) { voice = new Audio(bytesURL(c.voice)); voice.preload = "auto"; }
+    info.textContent = "loading the clip…";
+    try {
+      const r = await v.play(c ? bytesURL(c.id) : own[+val.slice(4)], { voice });
+      if (!r || seq !== detailSeq) return;
+      const w = r.why;
+      info.textContent = `bound ${r.clip.tracks.length} of ${r.of} tracks` + (w.missing ? ` · ${w.missing} name bones it lacks` : "")
+        + (w.rebased ? ` · ${w.rebased} moving position track${w.rebased === 1 ? "" : "s"} re-based` : "") + (c?.voice ? " · with its voice" : "") + ".";
+    } catch (err) { info.innerHTML = `<span class="err">${esc(err.message || err)}</span>`; }
+    playBtn();
+  });
+  f("play").addEventListener("click", () => { v.player?.setPlaying(!v.player.playing); playBtn(); });
+  f("scrub").addEventListener("input", (e) => v.player?.seek(+e.target.value));
+  f("speed").addEventListener("change", (e) => v.player?.setSpeed(+e.target.value));
+  f("all")?.addEventListener("click", (e) => { e.preventDefault(); v.stopClip(); figureBar(d, el, v, !all); });
+  // A figure that brings its own clip shows it, as before.
+  if (own.length && !all) { f("clip").value = "own:0"; f("clip").dispatchEvent(new Event("change")); }
+}
+
+// A splat avatar: the Gaussians themselves, at rest, on a turntable. The headset's reduced builds are a
+// click away, since which one the room loads (`?splat=`) is a frame-rate decision worth seeing.
+function splatPreview(d, el) {
+  const id = d.asset.id, splat = d.attributes.splat;
+  const names = Object.keys(splat.variants || {}).sort((a, b) => (splat.variants[b].splats || 0) - (splat.variants[a].splats || 0));
+  el.innerHTML = `<div class="as-3d"></div><div class="as-figbar"></div><div class="as-clipbar">${names.map((k) =>
+      `<button class="chip${k === "full" ? " on" : ""}" data-variant="${esc(k)}" title="${(splat.variants[k].splats || 0).toLocaleString()} splats">${esc(k)}</button>`).join("")}
+    <span class="as-3dinfo sub">loading splats…</span></div>`;
+  const info = $(".as-3dinfo", el), chips = el.querySelectorAll("[data-variant]");
+  const v = viewer = new SplatViewer($(".as-3d", el), bytesURL(id), splat, bytesURL, {
+    variant: "full",
+    onTime: (t, dur) => figTime(el, t, dur),
+    onInfo: (i) => {
+      if (!i.error) chips.forEach((b) => b.classList.toggle("on", b.dataset.variant === i.variant));
+      info.innerHTML = i.error ? `<span class="err">${esc(i.error)}</span>`
+        : `${i.splats.toLocaleString()} splats (${esc(i.variant)}) · ${i.size.map((x) => x.toFixed(2)).join(" × ")} m · loaded in ${(i.ms / 1000).toFixed(1)} s`
+          + (i.tight ? "" : ` · <span class="err">Spark's shader changed: splats drawn at full extent</span>`);
+    },
+  });
+  figureBar(d, el, v);
+  // The same viewer, another build: the view stays where it is (§7.3).
+  chips.forEach((b) => b.addEventListener("click", () => {
+    if (b.dataset.variant === v.variant) return;
+    info.textContent = `loading ${b.dataset.variant}…`;
+    v.setVariant(b.dataset.variant).catch((err) => { info.innerHTML = `<span class="err">${esc(err.message || err)}</span>`; });
+  }));
+}
+
+async function clipPreview(d, el) {
+  const seq = detailSeq;
+  const voiceLink = d.links.find((l) => l.type === "voiced_by" && l.direction === "out" && l.kind === "audio");
+  el.innerHTML = `<div class="as-3d clip"><div class="as-legend"><div><i style="background:#e0a85a"></i>left</div><div><i style="background:#6ca8e0"></i>right</div><div><i style="background:#ff5d8f"></i>most active</div></div></div>
+    <div class="as-clipbar">
+      <button class="small" data-c="play">▶</button>
+      <input type="range" data-c="scrub" min="0" max="1" step="0.01" value="0">
+      <span class="mono sub" data-c="time">0.00 / 0.00</span>
+      <select data-c="speed" title="speed"><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option></select>
+    </div>
+    <div class="as-clipopts sub">
+      <label><input type="checkbox" data-c="loop" checked> loop</label>
+      <label><input type="checkbox" data-c="extra" checked> other bones</label>
+      <label><input type="checkbox" data-c="trail" checked> path</label>
+      <label><input type="checkbox" data-c="follow"> follow</label>
+      ${voiceLink ? `<span>voice: <a href="#assets/${esc(voiceLink.other)}" data-asset="${esc(voiceLink.other)}">${esc(voiceLink.label || voiceLink.other)}</a></span>` : "<span>no voice</span>"}
+    </div>
+    <div class="as-3dinfo sub"></div>
+    ${voiceLink ? `<audio preload="auto" src="${bytesURL(voiceLink.other)}"></audio>` : ""}`;
+  const c = (n) => el.querySelector(`[data-c="${n}"]`), info = $(".as-3dinfo", el);
+  let sk;
+  try { sk = await get(W(`admin/assets/${encodeURIComponent(d.asset.id)}/skeleton`)); }
+  catch (err) { info.innerHTML = `<span class="err">${esc(err.message)}</span>`; return; }
+  if (seq !== detailSeq) return;
+  disposeViewer();
+  const v = viewer = new ClipViewer($(".as-3d", el), sk, bytesURL, {
+    voice: $("audio", el),
+    onTime: (t, dur) => { c("scrub").value = t.toFixed(2); c("time").textContent = `${t.toFixed(2)} / ${dur.toFixed(2)}`; },
+    onInfo: (i) => {
+      if (i.error) { info.innerHTML = `<span class="err">${esc(i.error)}</span>`; return; }
+      c("scrub").max = i.duration.toFixed(2);
+      const bits = [sk.map_source ? `bone map ${esc(sk.map_source)} · ${i.mapped} bones` : "", `${sk.targets}/${sk.nodes} nodes animated`,
+                    `height ${i.height.toFixed(2)}`, `travel ${i.travel.toFixed(2)}`,
+                    i.hidden ? `${i.hidden} rig helpers hidden` : ""].filter(Boolean);
+      info.innerHTML = bits.join(" · ") + sk.notes.map((n) => `<div class="as-note">${esc(n)}</div>`).join("");
+    },
+  });
+  c("play").onclick = () => { v.setPlaying(!v.playing); c("play").textContent = v.playing ? "❚❚" : "▶"; };
+  c("scrub").oninput = (e) => v.seek(+e.target.value);
+  c("speed").onchange = (e) => v.setSpeed(+e.target.value);
+  c("loop").onchange = (e) => (v.loop = e.target.checked);
+  c("follow").onchange = (e) => (v.follow = e.target.checked);
+  const opts = () => v.show({ extra: c("extra").checked, trail: c("trail").checked });
+  c("extra").onchange = opts; c("trail").onchange = opts;
+  v.ready.then(opts).catch(() => {});
+}
+
+// ------------------------------------------------------------------------------------------- entry
+function fromHash() {
+  const m = location.hash.match(/^#assets(?:\/([^?]+))?(?:\?(.*))?$/);
+  if (!m) return null;
+  const p = new URLSearchParams(m[2] || ""), f = {};
+  for (const k of FILTERS) f[k] = p.get(k) ?? "";
+  f.favorite = f.favorite === "1"; f.retired = f.retired === "1";
+  f.sort ||= "recent"; f.view ||= "auto";
+  return { id: m[1] ? decodeURIComponent(m[1]) : null, f };
+}
+
+function applyFilters(f) {
+  const changed = FILTERS.some((k) => st[k] !== f[k]);
+  Object.assign(st, f);
+  $("#as-q").value = st.q; $("#as-sort").value = st.sort; $("#as-fav").checked = st.favorite; $("#as-retired").checked = st.retired;
+  return changed;
+}
+
+window.OpsAssets = {
+  activate() {
+    const h = fromHash(), first = !root;
+    if (first) build();
+    const changed = h ? applyFilters(h.f) : false;
+    if (first || changed) load(false);
+    if (h && h.id && h.id !== st.sel) select(h.id, { push: false });
+    else if (!h) history.replaceState(null, "", hashFor());
+    viewer?.stage?.resize();
+    replan();
+  },
+  deactivate() { viewer?.setPlaying?.(false); tq.setOrder([]); },
+  get viewer() { return viewer; },                                // for probing the tab from a test browser
+};
+// Fullscreen (§7.2): the preview alone over the whole browser window, no side, top or bottom bars. A
+// double-click on a result (or on the preview) opens it; left and right step through the results in it;
+// Escape leaves it.
+function setFull(on) {
+  st.full = on;
+  root.classList.toggle("fs", on);
+  document.documentElement.classList.toggle("as-fs-on", on);
+  const img = $("#as-preview .as-img", root);                // a picture shows at full size there
+  if (img && st.sel) img.src = on ? bytesURL(st.sel) : W(`admin/assets/${encodeURIComponent(st.sel)}/thumb?w=640`);
+  fsLabel();
+  viewer?.stage?.resize(); replan();
+}
+function fsLabel() {
+  const lab = $("#as-fslabel", root); if (!lab) return;
+  const at = st.rows.findIndex((r) => r.id === st.sel), row = st.rows[at];
+  lab.innerHTML = st.full ? `<b>${esc(row?.label || st.sel || "")}</b> <span class="sub">${at >= 0 ? `${at + 1} / ${st.rows.length}` : ""} · ← → · Esc</span>` : "";
+}
+function setWide(on) { st.wide = on; root.classList.toggle("wide", on); viewer?.stage?.resize(); replan(); }
+
+// ------------------------------------------------------------------------------------------ keyboard
+// Arrows walk the results as they are laid out: left and right one card, up and down one row of the grid
+// (one row of the list). Widened (⤢), the panel covers the results, so left and right walk them in order and
+// it stays widened. Escape narrows it. Never while typing in a field, and never with a modifier held.
+function columns() {
+  const cards = $("#as-results").querySelectorAll(".as-card");
+  if (!cards.length) return 1;
+  const top = cards[0].offsetTop;
+  let n = 0; while (n < cards.length && cards[n].offsetTop === top) n++;
+  return Math.max(1, n);
+}
+function step(e) {
+  if (!st.rows.length) return false;
+  const flat = st.wide || st.full, grid = viewMode() === "grid" && !flat;
+  const d = { ArrowLeft: -1, ArrowRight: 1,
+              ArrowUp: flat ? 0 : grid ? -columns() : -1, ArrowDown: flat ? 0 : grid ? columns() : 1 }[e.key];
+  if (!d) return false;
+  const at = st.rows.findIndex((r) => r.id === st.sel);
+  const next = at < 0 ? visibleRange()[0] : at + d;
+  if (next < 0 || next >= st.rows.length) return true;            // at an end: swallow it, go nowhere
+  const id = st.rows[next].id;
+  select(id);
+  root.querySelector(`[data-asset="${CSS.escape(id)}"]`)?.closest(".as-card, tr")?.scrollIntoView({ block: "nearest" });
+  return true;
+}
+addEventListener("keydown", (e) => {
+  if (!root?.closest(".pane.active") || e.altKey || e.ctrlKey || e.metaKey) return;
+  if (e.key === "Escape" && st.full) { e.preventDefault(); setFull(false); return; }   // from anywhere
+  if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName) || e.target.isContentEditable) return;
+  if (e.key === "Escape" && st.wide) { e.preventDefault(); setWide(false); return; }
+  if (e.key.startsWith("Arrow") && step(e)) e.preventDefault();
+});
+addEventListener("keydown", (e) => {
+  if (e.code !== "Space" || !root?.closest(".pane.active") || /INPUT|SELECT|TEXTAREA|BUTTON/.test(e.target.tagName)) return;
+  const btn = $('[data-c="play"], [data-f="play"]:not([disabled])', root);
+  if (!btn) return;
+  e.preventDefault(); btn.click();
+});
+document.dispatchEvent(new Event("ops-assets-ready"));

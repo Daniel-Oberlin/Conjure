@@ -507,10 +507,23 @@ server read a mismatch and offered to retarget her onto herself, and every shipp
 empty. A backfill that reported success and broke the catalog's playback. `refresh-models` now
 re-derives both sides in one pass.
 
-`figures.RIG_SIG_REV` (**3**) is a **separate** stamp, and the separation is the point: a discovery fix
+`figures.RIG_SIG_REV` (**4**) is a **separate** stamp, and the separation is the point: a discovery fix
 can change a signature without changing what a signature *means*, and the two need telling apart when
 regrouping a catalog. Bump it only when the definition changes — which bones the fingerprint covers, or
 how it is spelled.
+
+**Rev 4: a clip is fingerprinted from its names when its rest pose fails `validate()`** (`clip_name_map`).
+`validate()` judges the rest pose, and some exports store a clip's opening frame as the rest. Blondie's 13
+clips and Bianca's 8 lie down in that frame, so every one was refused although all 52 names match cc-base,
+and none could be matched to a figure. A signature only promises that two rigs spell their bones alike, so
+for a clip (no mesh, no skin) a convention match that carries every required bone is enough. All 21 come out
+`12f0416b37`, the signature both figures already carried. A figure keeps strict validation, because there
+the objections are real: a limb that skins nothing would play frozen.
+
+**A retargeted clip is never re-derived.** Its signature is its target's, assigned at retarget time. Its
+bytes are flat rotation tracks with no hierarchy, so they fingerprint to nothing, and re-deriving would
+clear it: the dry run for rev 4 found eleven that a refresh would have cut off from their figures.
+`_refresh_clip_sig` leaves them to `RETARGET_REV`.
 
 - `_refresh_model_attrs` re-extracts any row whose `frame_rev` is stale, on **first placement**, and
   writes the result back. Extraction is authoritative for everything in `_DERIVED_MODEL_ATTRS`, including

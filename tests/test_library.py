@@ -538,3 +538,67 @@ def test_a_relation_reads_from_either_end(tmp_path):
 
     edges = lib.relations_of("voice.mp3")
     assert {(e["type"], e["direction"]) for e in edges} == {("voiced_by", "in")}
+
+
+# ---- operator browsing (the ops Assets tab, docs/specs/ops.md §7) ------------------------------------
+
+def _browse_lib(tmp_path):
+    from conjure.library import AssetLibrary
+    lib = AssetLibrary(tmp_path / "b.db")
+    lib.upsert("a1.png", kind="image", scope="alice/agents/builder", label="red dragon", tags="fire")
+    lib.upsert("a2.glb", kind="model", scope="alice/agents/outdoor", label="oak tree",
+               attributes={"tris": 1200, "rigged": False, "bbox": [1, 2, 3]})
+    lib.upsert("b1.glb", kind="animation", scope="bob/agents/builder", label="1_idle",
+               attributes={"duration_s": 12.5, "rig_sig": "abc", "travel_deg": {"head": 3}})
+    lib.upsert("b2.mp3", kind="audio", scope="bob/agents/builder", label="1_idle")
+    lib.add_relation("b1.glb", "b2.mp3", "voiced_by")
+    return lib
+
+
+def test_browse_spans_every_owner_and_filters(tmp_path):
+    lib = _browse_lib(tmp_path)
+    assert lib.browse()["total"] == 4                                   # no scope wall: the operator's view
+    assert {r["id"] for r in lib.browse(owner="alice")["rows"]} == {"a1.png", "a2.glb"}
+    assert {r["id"] for r in lib.browse(owner="alice/agents/outdoor")["rows"]} == {"a2.glb"}
+    assert [r["id"] for r in lib.browse(kind="animation")["rows"]] == ["b1.glb"]
+    assert [r["id"] for r in lib.browse(text="FIRE")["rows"]] == ["a1.png"]      # tags, case-folded
+    assert [r["id"] for r in lib.browse(text="b2.mp")["rows"]] == ["b2.mp3"]     # the id too
+    clip = lib.browse(kind="animation")["rows"][0]
+    assert clip["voiced"] and clip["links"] == 1
+    assert clip["attrs"] == {"duration_s": 12.5, "rig_sig": "abc"}               # a summary, not the bag
+    page = lib.browse(sort="label", limit=2)
+    assert page["total"] == 4 and len(page["rows"]) == 2
+    assert [r["id"] for r in lib.browse(sort="label", limit=2, offset=2)["rows"]] == ["a2.glb", "a1.png"]
+
+
+def test_browse_owner_includes_a_grant(tmp_path):
+    lib = _browse_lib(tmp_path)
+    lib.grant("b1.glb", "alice/agents/builder")                        # §5a: a second owner
+    assert "b1.glb" in {r["id"] for r in lib.browse(owner="alice")["rows"]}
+    assert "b1.glb" in {r["id"] for r in lib.browse(owner="alice/agents/builder")["rows"]}
+    assert "b1.glb" not in {r["id"] for r in lib.browse(owner="alice/agents/outdoor")["rows"]}
+
+
+def test_browse_shows_retired_rows_only_when_asked(tmp_path):
+    lib = _browse_lib(tmp_path)
+    lib.upsert("a3.png", kind="image", scope="alice/agents/builder", label="red dragon v2")
+    lib.supersede("a1.png", "a3.png")
+    assert "a1.png" not in {r["id"] for r in lib.browse()["rows"]}
+    assert [r["id"] for r in lib.browse(retired=True)["rows"]] == ["a1.png"]
+    f = lib.facets()
+    assert f["kinds"]["image"] == 1 and f["retired"] == 1 and f["scopes"]["bob/agents/builder"] == 2
+    lib.update("a2.glb", favorite=True)
+    assert [r["id"] for r in lib.browse(favorite=True)["rows"]] == ["a2.glb"]
+    assert lib.aliases_of("a2.glb") == []
+    lib.set_alias("tree", "a2.glb")
+    assert lib.aliases_of("a2.glb") == ["tree"]
+
+
+def test_browse_summarises_a_splat_avatar_by_its_splats_not_its_proxy(tmp_path):
+    lib = AssetLibrary(tmp_path / "library.db")
+    lib.upsert("s.glb", kind="model", label="avatar", attributes={
+        "tris": 12, "rigged": True,
+        "splat": {"root": "splat_root", "variants": {"full": {"ply": "f.ply", "splats": 159325},
+                                                      "40k": {"ply": "g.ply", "splats": 40000}}}})
+    attrs = lib.browse()["rows"][0]["attrs"]
+    assert attrs["splats"] == 159325 and "splat" not in attrs               # the count, not the bag

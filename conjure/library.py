@@ -320,6 +320,51 @@ class AssetLibrary:
                                    (normalize(text),)).fetchone()
         return row["asset_id"] if row else None
 
+    def clips_for_model(self, model_id: str) -> dict:
+        """What could play on a model, for the operator (every owner, no scope wall): its rig signature, the
+        clips that SHIPPED with it, every live clip sharing that signature, and which of those are voiced.
+        Raw material; `clip_choice.rank` decides the order and what is left out."""
+        with self._lock:
+            row = self._db.execute("SELECT attributes FROM assets WHERE id = ?", (model_id,)).fetchone()
+            try:
+                sig = (json.loads(row[0] or "{}") if row else {}).get("rig_sig") or ""
+            except (TypeError, ValueError):
+                sig = ""
+            shipped = [r[0] for r in self._db.execute(
+                "SELECT r.to_id FROM relations r JOIN assets a ON a.id = r.to_id "
+                "WHERE r.from_id = ? AND r.type = 'shipped_with' AND a.kind = 'animation'", (model_id,))]
+            cols = "id, label, tags, filename, use_count, last_used, superseded_by, attributes"
+            rows = [dict(zip(cols.split(", "), r)) for r in self._db.execute(
+                f"SELECT {cols} FROM assets WHERE kind = 'animation' AND superseded_by IS NULL "
+                f"AND json_extract(attributes, '$.rig_sig') = ?", (sig,))] if sig else []
+            have = {r["id"] for r in rows}
+            missing = [s for s in shipped if s not in have]
+            if missing:                     # shipped on another signature (or none): still the model's own
+                q = ",".join("?" * len(missing))
+                rows += [dict(zip(cols.split(", "), r)) for r in self._db.execute(
+                    f"SELECT {cols} FROM assets WHERE id IN ({q})", missing)]
+            ids = [r["id"] for r in rows]
+            voiced: dict[str, str] = {}
+            for k in range(0, len(ids), 500):
+                chunk = ids[k:k + 500]
+                q = ",".join("?" * len(chunk))
+                for clip, audio in self._db.execute(
+                        f"SELECT r.from_id, r.to_id FROM relations r JOIN assets a ON a.id = r.to_id "
+                        f"WHERE r.type = 'voiced_by' AND a.kind = 'audio' AND r.from_id IN ({q})", chunk):
+                    voiced.setdefault(clip, audio)
+        for r in rows:
+            try:
+                r["attributes"] = json.loads(r["attributes"] or "{}")
+            except (TypeError, ValueError):
+                r["attributes"] = {}
+        return {"rig_sig": sig, "shipped": shipped, "rows": rows, "voiced": voiced}
+
+    def aliases_of(self, asset_id: str) -> list[str]:
+        """Every alias pinned to `asset_id` — the reverse of `resolve_alias`."""
+        with self._lock:
+            return [r[0] for r in self._db.execute(
+                "SELECT alias FROM aliases WHERE asset_id=? ORDER BY alias", (asset_id,)).fetchall()]
+
     def touch(self, id: str) -> None:
         """Record a reuse: bump last_used (powers future LRU eviction) and use_count."""
         with self._lock:
@@ -537,6 +582,86 @@ class AssetLibrary:
                 "SELECT * FROM assets WHERE superseded_by IS NULL AND (scope = ? OR scope LIKE ?) "
                 "ORDER BY last_used DESC LIMIT ?", (user, f"{user}/%", limit)).fetchall()
         return [dict(r) for r in rows]
+
+    # -- operator browsing (the ops Assets tab, docs/specs/ops.md §7) — EVERY owner, no scope wall -----
+    #
+    # The director's reads are scoped by a predicate baked into its handle (§5); this is the other side of
+    # that line: the operator of the installation looking at the whole catalog. It is never reachable from
+    # an agent — only from `/admin/assets`, which only ops calls.
+
+    # Attribute keys worth a grid cell — small, kind-specific, and read without opening the asset.
+    _SUMMARY_KEYS = ("duration_s", "clip_kind", "rig_sig", "activity_deg_s", "dominant", "role", "tris",
+                     "real_person", "retargeted_from", "rigged")
+    _BROWSE_SORT = {"recent": "a.created_at DESC", "used": "a.last_used DESC", "label": "a.label COLLATE NOCASE",
+                    "kind": "a.kind, a.label COLLATE NOCASE", "uses": "a.use_count DESC"}
+
+    def browse(self, *, kind: Optional[str] = None, owner: Optional[str] = None, text: Optional[str] = None,
+               favorite: bool = False, retired: bool = False, sort: str = "recent", limit: int = 200,
+               offset: int = 0) -> dict:
+        """One page of the whole catalog, filtered → `{rows, total}`.
+
+        `owner` is a user (`daniel`) or a full scope (`daniel/agents/builder`), and matches the CREATING
+        scope or a grant (§5a) — a second owner sees the asset as theirs too. `text` is a plain substring
+        over the words a person would search by and the id; deliberately not FTS, so what it finds is what
+        it says, with no tokeniser between. `retired` shows tombstones INSTEAD of live rows."""
+        where = ["a.superseded_by IS NOT NULL" if retired else "a.superseded_by IS NULL"]
+        args: list[Any] = []
+        if kind:
+            where.append("a.kind = ?")
+            args.append(kind)
+        if owner:
+            one = "/" in owner
+            where.append("(a.scope = ? OR " + ("" if one else "a.scope LIKE ? OR ") +
+                         "EXISTS (SELECT 1 FROM asset_scopes s WHERE s.asset_id = a.id AND "
+                         + ("s.scope = ?" if one else "(s.scope = ? OR s.scope LIKE ?)") + "))")
+            args += [owner] if one else [owner, f"{owner}/%"]
+            args += [owner] if one else [owner, f"{owner}/%"]
+        if favorite:
+            where.append("a.favorite = 1")
+        if text and text.strip():
+            needle = f"%{text.strip().lower()}%"
+            cols = ("a.id", "a.label", "a.prompt", "a.query", "a.tags", "a.notes")
+            where.append("(" + " OR ".join(f"lower(coalesce({c},'')) LIKE ?" for c in cols) + ")")
+            args += [needle] * len(cols)
+        clause = " AND ".join(where)
+        order = self._BROWSE_SORT.get(sort, self._BROWSE_SORT["recent"])
+        with self._lock:
+            total = self._db.execute(f"SELECT COUNT(*) FROM assets a WHERE {clause}", args).fetchone()[0]
+            rows = self._db.execute(
+                f"SELECT a.*, (SELECT COUNT(*) FROM relations r WHERE r.from_id = a.id OR r.to_id = a.id) "
+                f"AS links, EXISTS (SELECT 1 FROM relations r WHERE r.from_id = a.id AND r.type = "
+                f"'voiced_by') AS voiced FROM assets a WHERE {clause} ORDER BY {order}, a.id "
+                f"LIMIT ? OFFSET ?", args + [max(1, min(int(limit), 1000)), max(0, int(offset))]).fetchall()
+        return {"rows": [self._summary(dict(r)) for r in rows], "total": total}
+
+    def _summary(self, rec: dict) -> dict:
+        try:
+            attrs = json.loads(rec.get("attributes") or "{}")
+        except (TypeError, ValueError):
+            attrs = {}
+        keep = ("id", "kind", "label", "scope", "public", "filename", "source", "width", "height",
+                "transparent", "rating", "favorite", "created_at", "last_used", "use_count", "superseded_by",
+                "provider", "links", "voiced")
+        out = {k: rec.get(k) for k in keep}
+        out["attrs"] = {k: attrs[k] for k in self._SUMMARY_KEYS if attrs.get(k) not in (None, "")}
+        # A splat avatar's `tris` is its 12-triangle bounds proxy; what it IS is its splat count.
+        splat = attrs.get("splat") if isinstance(attrs.get("splat"), dict) else None
+        if splat:
+            counts = [v.get("splats") or 0 for v in (splat.get("variants") or {}).values() if isinstance(v, dict)]
+            out["attrs"]["splats"] = max(counts, default=0)
+        return out
+
+    def facets(self, *, retired: bool = False) -> dict:
+        """Counts by kind and by creating scope, for the filter controls."""
+        cond = "superseded_by IS NOT NULL" if retired else "superseded_by IS NULL"
+        with self._lock:
+            kinds = self._db.execute(f"SELECT kind, COUNT(*) FROM assets WHERE {cond} GROUP BY kind "
+                                     f"ORDER BY COUNT(*) DESC").fetchall()
+            scopes = self._db.execute(f"SELECT scope, COUNT(*) FROM assets WHERE {cond} GROUP BY scope "
+                                      f"ORDER BY COUNT(*) DESC").fetchall()
+            retired_n = self._db.execute("SELECT COUNT(*) FROM assets WHERE superseded_by IS NOT NULL").fetchone()[0]
+        return {"kinds": {k or "?": n for k, n in kinds}, "scopes": {s or "?": n for s, n in scopes},
+                "retired": retired_n}
 
     def count_by_user(self, user: str) -> int:
         with self._lock:

@@ -2972,6 +2972,99 @@ def assets_dir(srv, monkeypatch, tmp_path):
     return d
 
 
+# ---- the ops Assets tab's routes (docs/specs/ops.md §7) ------------------------------------------------
+
+def test_admin_assets_lists_every_owner_with_facets(srv, client):
+    _seed_asset(srv, "a1.glb", "alice/agents/builder", label="oak")
+    _seed_asset(srv, "b1.glb", "bob/agents/outdoor", label="pine")
+    r = client.get("/admin/assets").json()
+    assert r["ok"] and r["total"] == 2 and r["facets"]["scopes"] == {"alice/agents/builder": 1, "bob/agents/outdoor": 1}
+    r = client.get("/admin/assets", params={"owner": "bob", "q": "PIN"}).json()
+    assert [x["id"] for x in r["rows"]] == ["b1.glb"]
+
+
+def test_admin_asset_detail_says_where_it_is_placed(srv, client, assets_dir):
+    """"Used in" names the world AND what in it holds the reference — an entity or the environment (a
+    surface's styling lives there) — because the question is what breaks, not whether to keep the file."""
+    scope = "alice/agents/builder"
+    _seed_worlds(srv, scope, "w1")
+    sid = srv.sessions.get_active(scope) or MIGRATED_SID
+    wdir = srv.sessions.worlds(scope, sid)
+    st = wdir.load("w1")
+    st.doc["entities"] = [{"id": "lamp", "components": {"gltf-model": "/assets/a1.glb"}},
+                          {"id": "box", "components": {}}]
+    st.doc["environment"] = {"surfaces": {"wall-1": {"src": "/assets/a1.glb"}}}
+    wdir.save("w1", st)
+    _seed_asset(srv, "a1.glb", scope, label="lamp", attributes={"tris": 10})
+    _seed_asset(srv, "a2.glb", scope, label="shade")
+    srv.library.add_relation("a1.glb", "a2.glb", "part_of")
+    srv.library.add_relation("a1.glb", "gone.glb", "voiced_by")
+    _blob(srv, "a1.glb")
+    d = client.get("/admin/assets/a1.glb").json()
+    assert d["ok"] and d["attributes"] == {"tris": 10} and d["file"]["exists"]
+    assert "attributes" not in d["asset"]                                  # parsed, not repeated raw
+    (use,) = d["used"]["uses"]
+    assert use["kind"] == "world" and use["entities"] == ["lamp"] and use["environment"] is True
+    assert use["label"] == "w1" and "/worlds/wld_" in use["path"] and use["scope"] == scope
+    links = {(l["type"], l["other"]): l for l in d["links"]}
+    assert links[("part_of", "a2.glb")]["label"] == "shade" and links[("part_of", "a2.glb")]["direction"] == "out"
+    assert links[("voiced_by", "gone.glb")]["missing"] is True             # a dangling edge is shown as one
+    assert client.get("/admin/assets/a2.glb").json()["used"]["uses"] == []
+    assert client.get("/admin/assets/nope.glb").status_code == 404
+
+
+def test_admin_asset_thumb_is_small_cached_and_only_for_pictures(srv, client, assets_dir, tmp_path):
+    import io
+
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (1200, 600), "blue").save(buf, "PNG")
+    (assets_dir / "sky.png").write_bytes(buf.getvalue())
+    srv.library.upsert("sky.png", kind="skybox", scope="alice/agents/builder", label="sky", filename="sky.png")
+    r = client.get("/admin/assets/sky.png/thumb", params={"w": 300})
+    assert r.status_code == 200 and r.headers["content-type"] == "image/webp"
+    assert Image.open(io.BytesIO(r.content)).size == (320, 160)           # snapped width, aspect kept
+    assert (srv.THUMB_DIR / "sky-320.webp").is_file()
+    assert not any(p.suffix == ".webp" for p in assets_dir.iterdir())     # never in the asset store
+    _seed_asset(srv, "m.glb", "alice/agents/builder", label="m")
+    assert client.get("/admin/assets/m.glb/thumb").status_code == 404
+
+
+def test_a_rendered_thumbnail_is_stored_re_encoded_and_served_by_revision(srv, client, assets_dir):
+    """Models and clips are drawn by the ops page and kept here (ops.md §7.4): 404 until drawn, then that
+    revision only, re-encoded rather than stored as sent, and only for the kinds the page draws."""
+    import io
+
+    from PIL import Image
+    _seed_asset(srv, "m.glb", "alice/agents/builder", label="m")
+    assert client.get("/admin/assets/m.glb/thumb", params={"rev": 1}).status_code == 404
+    buf = io.BytesIO(); Image.new("RGB", (480, 300), "red").save(buf, "PNG")
+    r = client.put("/admin/assets/m.glb/thumb", params={"rev": 1}, content=buf.getvalue())
+    assert r.status_code == 200 and r.json()["ok"]
+    listed = {r["id"]: r for r in client.get("/admin/assets", params={"thumb_rev": 1}).json()["rows"]}
+    assert listed["m.glb"]["thumb"] is True                                      # the page need not ask
+    assert client.get("/admin/assets", params={"thumb_rev": 2}).json()["rows"][0].get("thumb") is False
+    got = client.get("/admin/assets/m.glb/thumb", params={"rev": 1})
+    assert got.status_code == 200 and got.headers["content-type"] == "image/webp"
+    assert Image.open(io.BytesIO(got.content)).format == "WEBP"                  # re-encoded, not as sent
+    assert client.get("/admin/assets/m.glb/thumb", params={"rev": 2}).status_code == 404   # a new look redraws
+    assert not any(p.suffix == ".webp" for p in assets_dir.iterdir())
+
+    assert client.put("/admin/assets/m.glb/thumb", content=b"not an image").status_code == 415
+    big = io.BytesIO(); Image.new("RGB", (2000, 100)).save(big, "PNG")
+    assert client.put("/admin/assets/m.glb/thumb", content=big.getvalue()).status_code == 415
+    assert client.put("/admin/assets/m.glb/thumb", params={"rev": 0}, content=buf.getvalue()).status_code == 400
+    srv.library.upsert("a.png", kind="image", scope="alice/agents/builder", label="a", filename="a.png")
+    assert client.put("/admin/assets/a.png/thumb", content=buf.getvalue()).status_code == 400   # pictures shrink themselves
+    assert client.put("/admin/assets/nope.glb/thumb", content=buf.getvalue()).status_code == 404
+
+
+def test_admin_asset_skeleton_is_for_clips(srv, client, assets_dir):
+    _seed_asset(srv, "m.glb", "alice/agents/builder", label="m")
+    r = client.get("/admin/assets/m.glb/skeleton").json()
+    assert r["ok"] is False and "not a clip" in r["error"]
+
+
 def test_gc_keeps_a_blob_a_world_still_places_even_with_no_row(srv, client, assets_dir):
     # The union is the load-bearing part. `library.delete` keeps bytes precisely BECAUSE a placed entity
     # can outlive its row, so a keep-set built from rows alone would delete something in use.
@@ -4995,6 +5088,16 @@ def test_refresh_re_derives_the_CLIPS_signature_too_not_only_the_figures(srv, cl
     assert after["rig_sig_rev"] == srv.RIG_SIG_REV
 
 
+def test_a_retargeted_clip_keeps_its_targets_signature_through_a_refresh(srv, client, tmp_path):
+    """Its bytes are flat tracks that fingerprint to nothing; its signature is the rig it was made FOR. A
+    re-derive would clear it and cut the clip off from that figure (the RIG_SIG_REV 4 dry run: eleven)."""
+    clip = _import_id(client, "wave.glb", _clip_glb())
+    srv.library.upsert(clip, attributes={"rig_sig": "target0001", "rig_sig_rev": 0, "retargeted_from": "src.glb"})
+    client.post("/library/refresh-models", json={"force": True})
+    after = json.loads(srv.library.get(clip)["attributes"])
+    assert after["rig_sig"] == "target0001" and after["rig_sig_rev"] == 0
+
+
 def test_a_clip_already_stamped_CURRENT_is_not_re_derived(srv, client, tmp_path):
     """The ordinary run walks every clip in the catalog — 539 of them here — so it has to be a lookup
     and not a parse. Guarded by the revision, the same way the model side is."""
@@ -6373,3 +6476,13 @@ def test_admin_clients_lists_each_socket_with_its_user_and_kind(client):
         assert all(r["user"] == "daniel" and r["state"] == "joined" for r in rows)
         assert [r["in_xr"] for r in rows if r["client"] == "native headset"] == [True]
     assert client.get("/admin/clients").json()["clients"] == []
+
+
+def test_admin_asset_clips_ranks_for_a_model_and_refuses_anything_else(srv, client):
+    srv.library.upsert("fig.glb", kind="model", label="Fig", attributes={"rig_sig": "s1"})
+    srv.library.upsert("c.glb", kind="animation", label="1_idle", filename="c.glb",
+                       attributes={"rig_sig": "s1", "duration_s": 5, "activity_deg_s": 20})
+    r = client.get("/admin/assets/fig.glb/clips").json()
+    assert r["ok"] and r["rig_sig"] == "s1"
+    assert r["hidden"] == {"no_file": 1}                         # no bytes in the store: not offered
+    assert client.get("/admin/assets/c.glb/clips").json()["ok"] is False

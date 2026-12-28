@@ -1,0 +1,5 @@
+three.js r180 (MIT), copied from splat-lab's node_modules/three 0.180.0: build/three.module.min.js +
+build/three.core.min.js (the first imports the second) and the examples/jsm files under addons/ (same
+relative layout, so their imports resolve). r180 and not r163 because Spark (../spark) needs three >= r180;
+splat-lab runs this same pair. addons/postprocessing/Pass.js is there only because Spark imports it.
+Used by the Assets tab's previews (docs/specs/ops.md §7.3).

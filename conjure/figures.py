@@ -1619,8 +1619,35 @@ def anatomical_axes(doc: dict, mapping: dict[str, str], space: str = "parent",
 #: stamped beside every signature so a changed definition is detectable rather than silently splitting
 #: one rig into two. Distinct from FRAME_REV: a discovery fix can change a signature without changing
 #: what a signature MEANS, and the two need to be told apart when regrouping a catalog.
-RIG_SIG_REV = 3         # 3: a stated VRM map is fingerprinted, where inference was before
+RIG_SIG_REV = 4         # 4: a CLIP whose rest pose fails validate() is fingerprinted from its names
+                        # 3: a stated VRM map is fingerprinted, where inference was before
                         # 2: fingers joined the map, so every signature is respelled
+
+
+def is_clip_doc(doc: dict) -> bool:
+    """A GLB that is only an animation: channels on nodes, no mesh and no skin."""
+    return bool(doc.get("animations")) and not doc.get("meshes") and not doc.get("skins")
+
+
+def clip_name_map(doc: dict) -> dict[str, str]:
+    """A CLIP's humanoid map from bone NAMES alone, for when `validate()` refuses the validated one.
+
+    `validate()` judges the REST pose: hips above feet, left on the left, a limb that drives geometry.
+    On a figure every one of those is a real defect. A clip has no geometry, so the only thing it can object
+    to is the rest pose, and some exports store the clip's OPENING FRAME as the rest. Blondie's and
+    Bianca's 21 clips lie down in that frame ("spine sits below hips"), so every one was refused although
+    all 52 names match the cc-base convention, and their signature came out empty. A signature only
+    promises that two rigs SPELL their bones alike (`rig_signature`); for that, the names are the evidence.
+
+    Clips only, and only a convention match carrying every required bone. A figure keeps strict validation,
+    because a clip bound by name to a limb that skins nothing plays with that limb frozen."""
+    if not is_clip_doc(doc):
+        return {}
+    raw = convention_humanoid(doc)
+    if not (raw and raw[0]):
+        return {}
+    pruned = prune_map(doc, raw[0])
+    return pruned if set(REQUIRED_BONES) <= set(pruned) else {}
 
 
 def rig_signature(doc: dict, blob: bytes = b"") -> Optional[str]:
@@ -1639,6 +1666,8 @@ def rig_signature(doc: dict, blob: bytes = b"") -> Optional[str]:
     about, and a signature over an unmapped rig would be a fingerprint of our own failure.
     """
     mapping, _, _ = best_humanoid(doc, blob)
+    if not mapping:
+        mapping = clip_name_map(doc)
     if not mapping:
         return None
     spelled = "|".join(f"{k}={mapping[k]}" for k in sorted(mapping))

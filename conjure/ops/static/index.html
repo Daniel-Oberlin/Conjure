@@ -6,6 +6,9 @@
 <title>Conjure ops</title>
 <link rel="stylesheet" href="/static/vendor/xterm.css">
 <link rel="stylesheet" href="/static/ops.css">
+<script type="importmap">
+{ "imports": { "three": "/static/vendor/three/three.module.min.js", "three/addons/": "/static/vendor/three/addons/" } }
+</script>
 </head>
 <body>
 <header id="top">
@@ -38,6 +41,7 @@
   <nav id="tabs"></nav>
   <div id="panes">
     <div class="pane active" id="pane-overview"><div id="overview"></div></div>
+    <div class="pane" id="pane-assets"></div>
   </div>
 </main>
 
@@ -48,5 +52,6 @@
 <script src="/static/vendor/addon-fit.js"></script>
 <script src="/static/vendor/addon-search.js"></script>
 <script src="/static/ops.js"></script>
+<script type="module" src="/static/assets.js"></script>
 </body>
 </html>

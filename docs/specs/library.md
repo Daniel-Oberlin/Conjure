@@ -102,8 +102,9 @@ fingerprints a skeleton over its *mapped humanoid bones*, so the same value come
 GLB and of a clip authored on it. Sixteen of twenty captured figures share one signature. Over the
 mapped bones and not every node on purpose: two of them differ by 51 skirt and anatomy bones while
 agreeing on all 37 core ones, and a fingerprint that split them would answer a question nobody asks.
-`None` for a rig no map could be recovered from. `RIG_SIG_REV` stands apart from `FRAME_REV` — a
-discovery fix can change a signature without changing what a signature *means*.
+`None` for a rig no map could be recovered from; a clip whose rest pose fails validation is
+fingerprinted from its bone names ([`figures.md`](./figures.md), rev 4). `RIG_SIG_REV` stands apart from
+`FRAME_REV` — a discovery fix can change a signature without changing what a signature *means*.
 
 **The descriptor exists so a clip can be chosen before it has a name.** Slot names like `1_idle` are
 per-figure labels: that one exists in 16 captures in 14 distinct versions, 10 to 43 seconds long.
@@ -468,6 +469,20 @@ apart. `related` resolves an id or an exact label and refuses an ambiguous one r
 `relation` alone adds a column instead of filtering; `direction` is `out` | `in` | omitted for both;
 `limit` is the page size, `0` for all.
 `POST /admin/show` returns the attributes and the links (§2a).
+
+**Admin (the ops Assets tab, [`ops.md` §7](./ops.md)):** these read the whole catalog with no scope predicate.
+That is the operator's view, reachable only through ops, never from an agent's tools.
+`GET /admin/assets` is `browse()`: filters `kind`, `owner` (a user or a full scope; a grant counts),
+`q` (a plain substring over label, prompt, query, tags, notes and id), `favorite`, `retired` (tombstones
+*instead of* live rows), `sort` (`recent` | `used` | `uses` | `label` | `kind`), `limit` and `offset`, plus
+`facets()`. `GET /admin/assets/<id>` returns the row with its attributes parsed, `owners`, `aliases_of`, every
+link with the other end's label and kind, what it replaced, its file, and `namespace.asset_uses`: each
+document that places it, and which entities in it. `/admin/assets/<id>/skeleton` is a clip's stick-figure
+plan (`conjure/skeleton_view.py`), and `/admin/assets/<id>/thumb` a cached WEBP of an image-kind asset, or
+for a model or clip the ops page's own rendering, stored by `PUT` with a `rev` (ops.md §7.4). Nothing in the
+catalog changes; thumbnails are cache. `/admin/assets/<id>/clips` is the clips a model can play, from
+`clips_for_model` (its rig signature, what shipped with it, every live clip sharing the signature, which are
+voiced), ranked and filtered by `clip_choice.rank` (ops.md §7.3).
 
 **Ownership:** `library.grant(id, scope)` / `revoke` / `transfer(id, from, to)` / `owners(id)` (§5a).
 **Relations:** `add_relation(from, to, type)`, `related(id, type, reverse=)`, `relations_of(id)`.

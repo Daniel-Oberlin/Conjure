@@ -15,6 +15,7 @@ import asyncio
 import contextlib
 import hmac
 import json
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -22,7 +23,7 @@ from typing import Any, Optional
 
 import httpx
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -33,6 +34,11 @@ from .store import Store
 
 STATIC = Path(__file__).parent / "static"
 COOKIE = "conjure_ops"
+# What the Assets tab may read from the world server (spec §7): the catalog routes and the asset bytes.
+WORLD_READS = re.compile(r"^(admin/assets(/[^/]+(/(skeleton|thumb|clips))?)?|assets/[^/]+)$")
+WORLD_THUMB_PUT = re.compile(r"^admin/assets/[^/]+/thumb$")
+PASS_HEADERS = {"content-type", "content-length", "content-range", "accept-ranges", "cache-control", "etag",
+                "last-modified"}
 
 
 class StartReq(BaseModel):
@@ -190,6 +196,7 @@ def create_app(store: Store | None = None, autostart: bool = True) -> FastAPI:
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
+        app.state.proxy = httpx.AsyncClient(timeout=httpx.Timeout(30.0, connect=2.0))
         tasks = [asyncio.create_task(pusher()), asyncio.create_task(poller())]
         if autostart:
             for sname, svc in store.services.items():
@@ -203,6 +210,7 @@ def create_app(store: Store | None = None, autostart: bool = True) -> FastAPI:
         finally:
             for t in tasks:
                 t.cancel()
+            await app.state.proxy.aclose()
             await sup.stop_all()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -345,6 +353,54 @@ def create_app(store: Store | None = None, autostart: bool = True) -> FastAPI:
             return _err("stop it first")
         sup.remove(pid)
         return {"ok": True}
+
+    # ---- the world server, for the Assets tab (spec §7)
+    #
+    # GET only, and only these routes: the browser holds the ops cookie, not a world-server credential, and
+    # /admin on the world server trusts its caller — so ops forwards reads it has chosen and nothing else.
+    # Range is passed through both ways because an <audio> element seeks with it: without a 206 Chrome
+    # cannot set currentTime on an mp3, and the clip viewer's voice sync is a seek.
+    @app.get("/api/world/{path:path}")
+    async def world_proxy(path: str, request: Request):
+        if not WORLD_READS.match(path) or any(seg in (".", "..") or ".." in seg for seg in path.split("/")):
+            return _err("not a forwarded route", 404)
+        url = f"{status.world_url}/{path}"
+        fwd = {k: v for k, v in request.headers.items() if k.lower() in ("range", "if-range", "if-none-match",
+                                                                         "if-modified-since")}
+        client = app.state.proxy
+        try:
+            upstream = await client.send(client.build_request("GET", url, params=request.query_params,
+                                                              headers=fwd), stream=True)
+        except httpx.HTTPError:
+            return _err("the world server is down", 502)
+        keep = {k: v for k, v in upstream.headers.items() if k.lower() in PASS_HEADERS}
+        if "content-encoding" in upstream.headers:        # aiter_bytes decodes it, so the length no longer holds
+            keep = {k: v for k, v in keep.items() if k.lower() != "content-length"}
+
+        async def body():
+            try:
+                async for chunk in upstream.aiter_bytes():
+                    yield chunk
+            finally:
+                await upstream.aclose()
+
+        return StreamingResponse(body(), status_code=upstream.status_code, headers=keep)
+
+    # The one write the page forwards: a thumbnail it rendered (§7.4). Disposable, re-encoded by the world
+    # server, and bounded here too so a runaway page cannot stream it anything large.
+    @app.put("/api/world/{path:path}")
+    async def world_proxy_put(path: str, request: Request):
+        if not WORLD_THUMB_PUT.match(path) or ".." in path:
+            return _err("not a forwarded route", 404)
+        data = await request.body()
+        if len(data) > 1 << 20:
+            return _err("too large", 413)
+        try:
+            r = await app.state.proxy.put(f"{status.world_url}/{path}", params=request.query_params, content=data,
+                                          headers={"content-type": request.headers.get("content-type", "image/webp")})
+        except httpx.HTTPError:
+            return _err("the world server is down", 502)
+        return Response(r.content, status_code=r.status_code, media_type=r.headers.get("content-type"))
 
     # ---- websockets
     def _ws_authed(ws: WebSocket) -> bool:

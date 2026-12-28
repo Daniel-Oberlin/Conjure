@@ -181,6 +181,16 @@ Each of these was seen and deliberately left, 2026-09-12 to 09-16.
 - **A half-mapped figure validates clean.** `REQUIRED_BONES` names no hands and no feet, so four
   unmapped core bones drew no complaint on Blondie or Bianca. Worth a rule; the map is still usable, so
   the rule should warn rather than reject.
+- **~~Blondie's and Bianca's clips have no rig signature~~ — fixed in code 2026-12-28 (`RIG_SIG_REV` 4,
+  `figures.md`).** 21 clips (13 + 8) lay down in their stored rest pose, so `validate()` refused their map and
+  their signature was empty. A clip is now fingerprinted from its names. The live catalog needs
+  `conjure-ctl refresh-models` to write the 21 signatures (snapshot taken first:
+  `library.db.pre-clipsig-20261228-080628`). Three more clips carry no usable bone names and stay unmatched.
+- **Retargeted clips with an empty signature — probably cleared by an earlier refresh, not verified.** Before
+  rev 4 `_refresh_clip_sig` re-derived retargeted clips from bytes that fingerprint to nothing, and 15 store
+  `""` (e.g. `2_idle (c6e3c61972)`); their target is in the label suffix. Using one should re-run the
+  retarget and write the signature back onto the same content-addressed row — expected from the code, not
+  yet watched happen.
 - **`Steve` measures 2.53 m tall.** Noticed while writing figure descriptions and not chased. Either a
   blocky character genuinely is that tall or a unit is wrong; `height_m` feeds life-size placement, so
   it is worth one look.
