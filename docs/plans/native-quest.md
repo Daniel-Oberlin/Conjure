@@ -2,7 +2,10 @@
 
 **Status:** building, breadth first: phases 0–6 have first ports (the everyday vocabulary, splats, figures, the
 real space and hand occlusion, voice, the three modules), most of it checked on a desktop against the browser and
-not all of it on the headset yet; the private repo's README tracks each piece. · **Opened:** 2026-12-23 · **Decided:** engine (decision #38), a separate
+not all of it on the headset yet; the private repo's README tracks each piece. A first worn run (2026-12-24)
+checked live room registration and grab; open from it: a foveation artifact, and grounded dragging (the
+native client is trying a rigid, flattened follow in place of the beam's floor point, which runs away when
+aimed near the horizon; grab.js unchanged until that is decided). · **Opened:** 2026-12-23 · **Decided:** engine (decision #38), a separate
 repo (`conjure-quest`, private), breadth first. **Open:** §9.
 
 **This file is temporary.** Each finished phase gets its own spec in `docs/specs/` (or a section of an existing
