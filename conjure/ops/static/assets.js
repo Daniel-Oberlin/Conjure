@@ -1,5 +1,5 @@
-// The ops Assets tab (docs/specs/ops.md §7): the whole catalog, every owner at once. Read-only in this
-// phase. Everything comes from the world server through ops' /api/world/ forwarder.
+// The ops Assets tab (docs/specs/ops.md §7): the whole catalog, every owner at once — browse, curate, delete
+// (behind a snapshot), add. Everything comes from the world server through ops' /api/world/ forwarder.
 import { ClipViewer, ModelViewer, SkyViewer, SplatViewer, renderThumb } from "./assets3d.js";
 import { ThumbQueue, priorityOrder, readAhead } from "./thumbqueue.js";
 
@@ -17,17 +17,19 @@ const THUMB_REV = 1;
 const GLYPH = { model: "◇", animation: "≋", audio: "♪", set: "▦", image: "▣", skybox: "◯", grounded_skybox: "◒", photo: "▣" };
 const PAGE = 200;
 
-const st = { full: false, kind: "", owner: "", q: "", sort: "recent", favorite: false, retired: false, view: "auto",
+const KINDS = ["image", "photo", "skybox", "grounded_skybox", "model", "animation", "audio", "set"];
+const st = { full: false, source: "", kind: "", owner: "", q: "", sort: "recent", favorite: false, retired: false, view: "auto",
              rows: [], total: 0, facets: null, sel: null, wide: false, error: "" };
 let root = null, viewer = null, reqSeq = 0, detailSeq = 0;
 
-async function get(path) {
-  const r = await fetch(path);
+async function get(path, init) {
+  const r = await fetch(path, init);
   if (r.status === 401) { location.href = "/login"; throw new Error("signed out"); }
   const j = await r.json().catch(() => ({ ok: false, error: r.statusText }));
   if (!r.ok || j.ok === false) throw new Error(j.error || j.detail || r.statusText);
   return j;
 }
+const post = (path, body) => get(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body || {}) });
 
 // ------------------------------------------------------------------------------------------ formatting
 const short = (scope) => (scope || "?").replace("/agents/", "/");
@@ -78,6 +80,11 @@ function build() {
       <label title="show retired (superseded) rows instead of live ones"><input type="checkbox" id="as-retired"> retired</label>
       <span class="as-views"><button class="small ghost" data-view="grid" title="grid">▦</button><button class="small ghost" data-view="list" title="list">☰</button></span>
       <span id="as-count" class="sub"></span>
+      <span class="as-tools">
+        <button class="small" data-src="pp" title="the Poly Pizza collection folder: models not imported yet, with an import button">Poly Pizza</button>
+        <button class="small" data-panel="add" title="import files from this computer">＋ add</button>
+        <button class="small ghost" data-panel="tools" title="clean-up (gc) and catalog jobs">⚙</button>
+      </span>
     </div>
     <div class="as-kinds" id="as-kinds"></div>
     <div class="as-body">
@@ -91,6 +98,8 @@ function build() {
   $("#as-fav").onchange = (e) => { st.favorite = e.target.checked; reload(); };
   $("#as-retired").onchange = (e) => { st.retired = e.target.checked; reload(); };
   root.addEventListener("click", (e) => {
+    const src = e.target.closest("[data-src]"); if (src) { setSource(st.source === src.dataset.src ? "" : src.dataset.src); return; }
+    const pnl = e.target.closest("[data-panel]"); if (pnl) { showPanel(pnl.dataset.panel); return; }
     const v = e.target.closest("[data-view]"); if (v) { st.view = v.dataset.view; syncHash(); renderResults(); return; }
     const k = e.target.closest("[data-kind]"); if (k) { st.kind = k.dataset.kind; reload(); return; }
     const more = e.target.closest("[data-more]"); if (more) { load(true); return; }
@@ -110,6 +119,10 @@ function build() {
     const id = e.target.dataset?.render, row = id && st.rows.find((r) => r.id === id);
     if (row?.thumb) { row.thumb = false; tq.release(id); e.target.removeAttribute("src"); replan(); }
   }, true);
+  // Files dropped on the results open the add panel with them.
+  $("#as-results").addEventListener("dragover", (e) => { if (e.dataTransfer?.types?.includes("Files")) { e.preventDefault(); root.classList.add("drop"); } });
+  $("#as-results").addEventListener("dragleave", () => root.classList.remove("drop"));
+  $("#as-results").addEventListener("drop", (e) => { if (!e.dataTransfer?.files?.length) return; e.preventDefault(); root.classList.remove("drop"); showPanel("add", [...e.dataTransfer.files]); });
   $("#as-results").addEventListener("scroll", replan, { passive: true });
   new ResizeObserver(replan).observe($("#as-results"));
 }
@@ -140,7 +153,7 @@ function planThumbs() {
   if (!root || viewMode() !== "grid" || st.wide || !root.closest(".pane.active")) { tq.setOrder([]); return; }
   const [start, end] = visibleRange(), n = st.rows.length, page = Math.max(4, end - start);
   const order = priorityOrder(n, start, end, page).concat(readAhead(n, start, end, page, READ_AHEAD));
-  tq.setOrder(order.map((k) => st.rows[k]).filter((r) => RENDERED.has(r.kind) && !r.thumb).map((r) => r.id));
+  tq.setOrder(order.map((k) => st.rows[k]).filter((r) => (RENDERED.has(r.kind) || r.kind === "pp") && !r.thumb).map((r) => r.id));
   pumpThumbs();
 }
 const replan = () => { if (!planPending) { planPending = true; requestAnimationFrame(planThumbs); } };
@@ -151,6 +164,12 @@ async function pumpThumbs() {
     for (let id; (id = tq.claim()) !== null;) {
       try {
         const blob = await drawThumb(id);
+        const row0 = st.rows.find((r) => r.id === id);
+        if (row0?.kind === "pp") {                  // a collection model has no row to keep a thumbnail on: drawn only
+          tq.finish(id, true); row0.thumb = URL.createObjectURL(blob);
+          thumbImgs(id).forEach((i) => { i.src = row0.thumb; });
+          continue;
+        }
         const put = await fetch(W(`admin/assets/${encodeURIComponent(id)}/thumb?rev=${THUMB_REV}`),
                                 { method: "PUT", body: blob, headers: { "content-type": "image/webp" } });
         if (!put.ok) console.warn("[assets] thumbnail not stored", id, put.status);
@@ -168,6 +187,7 @@ async function pumpThumbs() {
 }
 async function drawThumb(id) {
   const row = st.rows.find((r) => r.id === id) || (await get(W(`admin/assets/${encodeURIComponent(id)}`))).asset;
+  if (row.kind === "pp") return renderThumb("model", { glbUrl: ppURL(id), urlFor: bytesURL });
   if (row.kind === "animation") {
     const sk = await get(W(`admin/assets/${encodeURIComponent(id)}/skeleton`));
     return renderThumb("animation", { skeleton: sk, urlFor: bytesURL });
@@ -178,7 +198,7 @@ async function drawThumb(id) {
 }
 
 // The link says what is on screen: `#assets/<id>?kind=animation&q=jane`, so a view can be bookmarked or sent.
-const FILTERS = ["kind", "owner", "q", "sort", "favorite", "retired", "view"];
+const FILTERS = ["source", "kind", "owner", "q", "sort", "favorite", "retired", "view"];
 function hashFor() {
   const p = new URLSearchParams();
   for (const k of FILTERS) { const v = st[k]; if (v && !(k === "sort" && v === "recent") && !(k === "view" && v === "auto")) p.set(k, v === true ? "1" : v); }
@@ -188,6 +208,7 @@ function hashFor() {
 const syncHash = () => { if (location.hash.startsWith("#assets") && location.hash !== hashFor()) history.replaceState(null, "", hashFor()); };
 const reload = () => { syncHash(); load(false); };
 async function load(more) {
+  if (st.source === "pp") return loadPP(more);
   const seq = ++reqSeq;
   const p = new URLSearchParams({ sort: st.sort, limit: PAGE, offset: more ? st.rows.length : 0, thumb_rev: THUMB_REV });
   if (st.kind) p.set("kind", st.kind);
@@ -207,6 +228,9 @@ async function load(more) {
 }
 
 function renderFacets() {
+  root.classList.toggle("pp", st.source === "pp");
+  root.querySelector('[data-src="pp"]').classList.toggle("on", st.source === "pp");
+  if (st.source === "pp") { renderPPFacets(); return; }
   const f = st.facets;
   if (!f) { $("#as-kinds").innerHTML = ""; return; }
   const total = Object.values(f.kinds).reduce((a, b) => a + b, 0);
@@ -235,6 +259,16 @@ function renderResults() {
   if (st.error) { el.innerHTML = `<div class="as-empty">${/down|502/.test(st.error) ? "The world server is down — start it to browse the library." : esc(st.error)}</div>`; return; }
   if (!st.rows.length) { el.innerHTML = `<div class="as-empty">Nothing matches.</div>`; return; }
   const more = st.rows.length < st.total ? `<button class="as-more" data-more>show ${Math.min(PAGE, st.total - st.rows.length)} more</button>` : "";
+  if (st.source === "pp") {
+    el.innerHTML = `<div class="as-grid">${st.rows.map((r) => `
+      <a class="as-card ${st.sel === r.id ? "sel" : ""}" href="#assets/${esc(encodeURIComponent(r.id))}?source=pp" data-asset="${esc(r.id)}">
+        <div class="as-thumb k-model"><span class="glyph">◇</span><span class="gk">poly pizza</span>${tq.failed(r.id) ? "" : `<img class="r" data-render="${esc(r.id)}"${r.thumb ? ` src="${r.thumb}"` : ""} alt="">`}</div>
+        <div class="as-name" title="${esc(r.label)}">${esc(r.label)}</div>
+        <div class="as-sub">${esc([r.pack, r.creator].filter(Boolean).join(" · ") || "loose file")}</div>
+        <div class="as-sub">${r.imported ? '<span class="tag ok">in the library</span>' : '<span class="tag">not imported</span>'}</div>
+      </a>`).join("")}</div>${more}`;
+    replan(); return;
+  }
   if (mode === "grid") {
     el.innerHTML = `<div class="as-grid">${st.rows.map((r) => `
       <a class="as-card ${st.sel === r.id ? "sel" : ""}" href="#assets/${esc(r.id)}" data-asset="${esc(r.id)}">
@@ -256,12 +290,14 @@ function renderResults() {
 function disposeViewer() { viewer?.dispose(); viewer = null; }
 
 async function select(id, { push = true } = {}) {
+  st.panel = "";
   st.sel = id;
   root.querySelectorAll(".sel").forEach((e) => e.classList.remove("sel"));
   root.querySelectorAll(`[data-asset="${CSS.escape(id)}"]`).forEach((e) => e.closest(".as-card, tr")?.classList.add("sel"));
   if (push) syncHash();
   const seq = ++detailSeq, el = $("#as-detail");
   disposeViewer();
+  if (st.source === "pp") { ppDetail(id, el); return; }
   el.innerHTML = `<div class="as-empty">loading…</div>`;
   let d;
   try { d = await get(W("admin/assets/" + encodeURIComponent(id))); } catch (err) { if (seq === detailSeq) el.innerHTML = `<div class="as-empty err">${esc(err.message)}</div>`; return; }
@@ -270,8 +306,11 @@ async function select(id, { push = true } = {}) {
   el.innerHTML = `
     <div class="as-dhead">
       <div class="as-dtitle">${esc(a.label || a.id)}</div>
+      <button class="small ghost" data-act="edit" title="edit label, tags, notes, kind, rating, aliases…">✎</button>
+      <button class="small ghost danger" data-act="delete" ${a.superseded_by ? 'disabled title="a retired row is a tombstone, never deleted"' : 'title="delete this row (a snapshot of the catalog is taken first)"'}>🗑</button>
       <button class="small ghost" data-wide title="widen / narrow the panel">⤢</button>
     </div>
+    <div id="as-act"></div>
     <div class="as-dsub"><span class="tag">${esc(a.kind)}</span>${badges({ ...a, attrs: at, voiced: d.links.some((l) => l.type === "voiced_by" && l.direction === "out") })}<span class="mono sub">${esc(a.id)}</span></div>
     ${d.real_person ? `<div class="as-note bad">A real person. Their consent covers private use only — never publish this asset or a world holding it.</div>` : ""}
     <div class="as-fslabel" id="as-fslabel"></div>
@@ -293,6 +332,95 @@ async function select(id, { push = true } = {}) {
     ${a.params ? section("Parameters", `<pre class="as-pre">${esc(JSON.stringify(a.params, null, 2))}</pre>`, true) : ""}`;
   preview(d, $("#as-preview", el));
   fsLabel();
+  el.querySelector('[data-act="edit"]').onclick = () => editForm(d);
+  el.querySelector('[data-act="delete"]').onclick = () => deleteFlow(d);
+  if (editAgain === id) { editAgain = null; editForm(d); }
+}
+
+// ------------------------------------------------------------------------------------ curation (§7.5)
+const refreshRow = (id, patch) => {
+  const row = st.rows.find((r) => r.id === id);
+  if (row) { Object.assign(row, patch); renderResults(); }
+};
+function editForm(d) {
+  const a = d.asset, box = $("#as-act");
+  if (box.dataset.open === "edit") { box.innerHTML = ""; box.dataset.open = ""; return; }
+  box.dataset.open = "edit";
+  const chips = (xs, kind) => xs.map((x) => `<span class="tag">${esc(x)} <a href="#" data-un="${kind}" data-v="${esc(x)}" title="remove">✕</a></span>`).join(" ");
+  box.innerHTML = `<form class="as-form" autocomplete="off">
+    <label>label <input name="label" value="${esc(a.label)}"></label>
+    <label>tags <input name="tags" value="${esc(a.tags)}" placeholder="comma-separated"></label>
+    <label>matches <input name="query" value="${esc(a.query)}" placeholder="the request it answers (search_library)"></label>
+    <label>notes <textarea name="notes" rows="3">${esc(a.notes)}</textarea></label>
+    <div class="as-frow">
+      <label>kind <select name="kind">${KINDS.map((k) => `<option ${k === a.kind ? "selected" : ""}>${k}</option>`).join("")}</select></label>
+      <label>rating <select name="rating"><option value="0">—</option>${[1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${a.rating === n ? "selected" : ""}>${"★".repeat(n)}</option>`).join("")}</select></label>
+      <label class="cb"><input type="checkbox" name="favorite" ${a.favorite ? "checked" : ""}> favorite</label>
+      <label class="cb" ${d.real_person ? 'title="a real person: never public"' : ""}><input type="checkbox" name="public" ${a.public ? "checked" : ""} ${d.real_person ? "disabled" : ""}> public</label>
+    </div>
+    <div class="as-frow"><span class="sub">aliases</span> ${chips(d.aliases, "alias") || '<span class="sub">none</span>'}
+      <input name="default_for" placeholder="pin an alias: “dog” → this" class="grow"></div>
+    <div class="as-frow"><span class="sub">never for</span> ${chips(d.rejects || [], "reject") || '<span class="sub">none</span>'}
+      <input name="reject_for" placeholder="reject it for a request" class="grow"></div>
+    <div class="as-frow"><button class="primary small" type="submit">save</button><button class="small ghost" type="button" data-x>cancel</button><span class="sub" data-msg></span></div>
+  </form>`;
+  const form = $("form", box), msg = $("[data-msg]", box);
+  $("[data-x]", box).onclick = () => { box.innerHTML = ""; box.dataset.open = ""; };
+  form.elements.label.focus();
+  const send = async (body, done) => {
+    msg.textContent = "saving…";
+    try { await post(W(`admin/assets/${encodeURIComponent(a.id)}/update`), body); msg.textContent = ""; done?.(); await select(a.id, { push: false }); }
+    catch (err) { msg.innerHTML = `<span class="err">${esc(err.message)}</span>`; }
+  };
+  box.querySelectorAll("[data-un]").forEach((x) => x.onclick = (e) => {
+    e.preventDefault(); send({ [x.dataset.un === "alias" ? "unalias" : "unreject"]: x.dataset.v }, () => { box.dataset.open = ""; editAgain = a.id; });
+  });
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    const f = form.elements, body = {};
+    for (const k of ["label", "tags", "query", "notes"]) if (f[k].value !== (a[k] ?? "")) body[k] = f[k].value;
+    if (f.kind.value !== a.kind) body.kind = f.kind.value;
+    if (+f.rating.value !== (a.rating || 0)) body.rating = +f.rating.value;
+    if (f.favorite.checked !== !!a.favorite) body.favorite = f.favorite.checked;
+    if (!d.real_person && f.public.checked !== !!a.public) body.public = f.public.checked;
+    if (f.default_for.value.trim()) body.default_for = f.default_for.value.trim();
+    if (f.reject_for.value.trim()) body.reject_for = f.reject_for.value.trim();
+    if (!Object.keys(body).length) { msg.textContent = "nothing changed"; return; }
+    send(body, () => refreshRow(a.id, { label: body.label ?? a.label, kind: body.kind ?? a.kind, favorite: body.favorite ?? a.favorite, public: body.public ?? a.public }));
+  };
+}
+let editAgain = null;                                      // reopen the form after removing an alias from it
+
+async function deleteFlow(d) {
+  const a = d.asset, box = $("#as-act");
+  box.dataset.open = "delete";
+  box.innerHTML = `<div class="as-confirm">checking what it touches…</div>`;
+  let plan;
+  try { plan = (await post(W(`admin/assets/${encodeURIComponent(a.id)}/delete`), {})).plan; }
+  catch (err) { box.innerHTML = `<div class="as-confirm err">${esc(err.message)}</div>`; return; }
+  const uses = plan.used?.uses || [];
+  box.innerHTML = `<div class="as-confirm">
+    <b>Delete “${esc(a.label || a.id)}” from the catalog?</b>
+    <ul>
+      ${uses.length ? `<li class="err">Placed in ${uses.length} world${uses.length === 1 ? "" : "s"}: ${uses.map((u) => esc(u.label)).join(", ")}. They keep drawing it (the file stays), but lose its title, licence and attributes.</li>` : "<li>Not placed in any world on disk.</li>"}
+      ${plan.links ? `<li>${plan.links} link${plan.links === 1 ? "" : "s"} go with it${a.kind === "model" ? " (a figure's shipped clips stay, unlinked)" : ""}.</li>` : ""}
+      ${plan.aliases.length ? `<li>Aliases unpinned: ${esc(plan.aliases.join(", "))}.</li>` : ""}
+      ${plan.owners.length > 1 ? `<li>Owned by ${plan.owners.length}: ${esc(plan.owners.join(", "))}.</li>` : ""}
+      ${plan.replaced ? `<li>It replaced ${plan.replaced} retired row${plan.replaced === 1 ? "" : "s"}, which stay, pointing at nothing.</li>` : ""}
+      <li class="sub">A snapshot of the whole catalog is taken first. The file stays in the store until gc collects it.</li>
+    </ul>
+    <button class="small danger" data-yes>delete it</button> <button class="small ghost" data-no>cancel</button></div>`;
+  $("[data-no]", box).onclick = () => { box.innerHTML = ""; box.dataset.open = ""; };
+  $("[data-yes]", box).onclick = async () => {
+    $("[data-yes]", box).disabled = true;
+    try {
+      const r = await post(W(`admin/assets/${encodeURIComponent(a.id)}/delete`), { confirm: true });
+      const at = st.rows.findIndex((x) => x.id === a.id);
+      if (at >= 0) { st.rows.splice(at, 1); st.total--; }
+      st.sel = null; disposeViewer(); syncHash(); renderResults();
+      $("#as-detail").innerHTML = `<div class="as-empty">Deleted “${esc(a.label || a.id)}”.<div class="sub mono">snapshot: ${esc(r.snapshot)}</div></div>`;
+    } catch (err) { box.innerHTML = `<div class="as-confirm err">${esc(err.message)}</div>`; }
+  };
 }
 
 const section = (title, body, closed) => body ? `<details class="as-sec" ${closed ? "" : "open"}><summary>${title}</summary>${body}</details>` : "";
@@ -505,6 +633,183 @@ async function clipPreview(d, el) {
   const opts = () => v.show({ extra: c("extra").checked, trail: c("trail").checked });
   c("extra").onchange = opts; c("trail").onchange = opts;
   v.ready.then(opts).catch(() => {});
+}
+
+// ------------------------------------------------------------------------------------- adding (§7.6)
+// Who a new row belongs to. Remembered between uploads; otherwise the owner filter if it names one, else
+// whoever holds the most.
+let ownerCache = null;
+async function owners() {
+  if (!ownerCache) ownerCache = Object.entries(st.facets?.scopes || (await get(W("admin/assets?limit=1"))).facets.scopes).sort((a, b) => b[1] - a[1]).map(([s]) => s);
+  return ownerCache;
+}
+const OWNER_KEY = "ops.assets.owner";
+async function ownerSelect() {
+  const list = await owners();
+  const pick = [localStorage.getItem(OWNER_KEY), st.owner.includes("/") ? st.owner : "", list[0]].find((o) => o && list.includes(o)) || list[0] || "";
+  return `<select data-owner>${list.map((o) => `<option ${o === pick ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+}
+
+function panelShell(title, body) {
+  st.sel = null; disposeViewer(); syncHash();
+  root.querySelectorAll(".sel").forEach((e) => e.classList.remove("sel"));
+  $("#as-detail").innerHTML = `<div class="as-dhead"><div class="as-dtitle">${title}</div><button class="small ghost" data-close title="close">✕</button></div>${body}`;
+  $("#as-detail [data-close]").onclick = () => { st.panel = ""; $("#as-detail").innerHTML = `<div class="as-empty">Pick an asset to see it in full.</div>`; };
+  return $("#as-detail");
+}
+async function showPanel(which, files) {
+  st.panel = which;
+  if (which === "add") return addPanel(files);
+  if (which === "tools") return toolsPanel();
+}
+
+async function addPanel(files = []) {
+  const el = panelShell("Add to the library", `<div class="as-form">
+    <div class="as-frow"><span class="sub">owner</span> ${await ownerSelect()}
+      <span class="sub">as</span> <select data-kind><option value="">what the file is</option>${["image", "photo", "skybox", "grounded_skybox", "stereo"].map((k) => `<option>${k}</option>`).join("")}</select></div>
+    <label class="as-drop" data-zone>Drop files here, or <u>choose them</u>
+      <input type="file" multiple hidden data-files></label>
+    <div class="sub">Images, photos, skyboxes, models (GLB), clips and audio, sniffed by the same importer as
+      <span class="mono">/library/import</span>. Bytes already in the library stay as they are, with their owner and label.
+      A splat avatar is a folder and is imported with <span class="mono">python -m conjure.splat_avatar</span>, not here.</div>
+    <div data-out class="as-upl"></div></div>`);
+  const out = $("[data-out]", el), zone = $("[data-zone]", el);
+  const go = async (list) => {
+    const owner = $("[data-owner]", el).value, kind = $("[data-kind]", el).value;
+    localStorage.setItem(OWNER_KEY, owner);
+    let added = 0;
+    for (const f of list) {
+      const line = document.createElement("div");
+      line.innerHTML = `<span class="mono">${esc(f.name)}</span> <span class="sub">${fmtBytes(f.size)} · sending…</span>`;
+      out.prepend(line);
+      try {
+        const q = new URLSearchParams({ filename: f.name, owner }); if (kind) q.set("kind", kind);
+        const r = await get(W("admin/assets/import?" + q), { method: "POST", body: f, headers: { "content-type": "application/octet-stream" } });
+        if (!r.existing) added++;
+        line.innerHTML = `<span class="tag ${r.existing ? "" : "ok"}">${r.existing ? "already there" : esc(r.kind)}</span>
+          <a href="#assets/${esc(r.id)}" data-asset="${esc(r.id)}">${esc(r.label || r.filename)}</a>
+          <span class="sub">${r.existing ? `owned by ${esc(r.owner)}` : `for ${esc(owner)}`}</span>`;
+      } catch (err) { line.innerHTML = `<span class="tag bad">refused</span> <span class="mono">${esc(f.name)}</span> <span class="err">${esc(err.message)}</span>`; }
+    }
+    if (added) { ownerCache = null; if (st.source !== "pp") load(false); }
+  };
+  zone.addEventListener("dragover", (e) => { e.preventDefault(); zone.classList.add("on"); });
+  zone.addEventListener("dragleave", () => zone.classList.remove("on"));
+  zone.addEventListener("drop", (e) => { e.preventDefault(); zone.classList.remove("on"); go([...e.dataTransfer.files]); });
+  $("[data-files]", el).onchange = (e) => { go([...e.target.files]); e.target.value = ""; };
+  if (files.length) go(files);
+}
+
+// ---- the Poly Pizza collection folder as a second source: what is there, what was imported, an import button.
+const ppURL = (cid) => W("admin/polypizza/file?cid=" + encodeURIComponent(cid));
+function setSource(src) {
+  disposeViewer(); tq.setOrder([]);
+  Object.assign(st, { source: src, kind: "", sel: null, rows: [], total: 0 });
+  if (!st.panel) $("#as-detail").innerHTML = `<div class="as-empty">Pick ${src === "pp" ? "a model from the collection" : "an asset"} to see it in full.</div>`;
+  reload();
+}
+async function loadPP(more) {
+  const seq = ++reqSeq;
+  const p = new URLSearchParams({ limit: PAGE, offset: more ? st.rows.length : 0 });
+  if (st.q.trim()) p.set("q", st.q.trim());
+  if (st.kind) p.set("which", st.kind);
+  try {
+    const r = await get(W("admin/polypizza?" + p));
+    if (seq !== reqSeq) return;
+    const rows = r.rows.map((m) => ({ ...m, id: m.cid, kind: "pp", label: m.title, imported: m.id }));
+    st.rows = more ? st.rows.concat(rows) : rows;
+    st.total = r.total; st.ppImported = r.imported; st.ppAll = r.all; st.error = "";
+  } catch (err) { if (seq !== reqSeq) return; st.error = err.message; st.rows = []; st.total = 0; }
+  renderFacets(); renderResults();
+}
+function renderPPFacets() {
+  const all = st.ppAll ?? st.total, imp = st.ppImported ?? 0;
+  $("#as-kinds").innerHTML = [["", "the whole collection", all], ["missing", "not imported", all - imp], ["imported", "in the library", imp]]
+    .map(([k, label, n]) => `<button class="chip ${st.kind === k ? "on" : ""}" data-kind="${k}">${label}<small>${n}</small></button>`).join("");
+}
+async function ppDetail(cid, el) {
+  const m = st.rows.find((r) => r.id === cid) || { cid, title: cid, id: cid };
+  el.innerHTML = `
+    <div class="as-dhead"><div class="as-dtitle">${esc(m.title)}</div><button class="small ghost" data-wide title="widen / narrow the panel">⤢</button></div>
+    <div class="as-dsub"><span class="tag">poly pizza</span>${m.imported ? '<span class="tag ok">in the library</span>' : ""}<span class="mono sub">${esc(cid.replace(/^polypizza:/, ""))}</span></div>
+    <div class="as-fslabel" id="as-fslabel"></div>
+    <div class="as-preview" id="as-preview"><div class="as-3d"></div><div class="as-3dinfo sub"></div></div>
+    <div class="as-form" data-imp>${m.imported
+      ? `<div>Imported as <a href="#" data-open="${esc(m.imported)}">${esc(m.imported)}</a>.</div>`
+      : `<div class="as-frow"><span class="sub">import for</span> ${await ownerSelect()} <button class="primary small" data-import>import</button><span class="sub" data-msg></span></div>
+         <div class="sub">The same extraction placing it does (bounds, rig, figure attributes), without placing it.</div>`}</div>
+    ${section("About", kv([["title", esc(m.title)], ["creator", esc(m.creator)], ["pack", esc(m.pack)],
+      ["link", m.link ? `<a href="${esc(m.link)}" target="_blank" rel="noopener">${esc(m.link)}</a>` : ""]]))}`;
+  const info = $(".as-3dinfo", el);
+  viewer = new ModelViewer($(".as-3d", el), ppURL(cid), {
+    onInfo: (i) => { info.innerHTML = i.error ? `<span class="err">${esc(i.error)}</span>` : `${i.meshes} mesh${i.meshes === 1 ? "" : "es"} · ${i.tris.toLocaleString()} tris · ${i.size.map((x) => x.toFixed(2)).join(" × ")}${i.clips ? ` · ${i.clips} clip${i.clips === 1 ? "" : "s"}` : ""}`; },
+  });
+  fsLabel();
+  const open = (id) => { setSource(""); select(id); };
+  el.querySelector("[data-open]")?.addEventListener("click", (e) => { e.preventDefault(); open(m.imported); });
+  el.querySelector("[data-import]")?.addEventListener("click", async (e) => {
+    const owner = $("[data-owner]", el).value, msg = $("[data-msg]", el);
+    localStorage.setItem(OWNER_KEY, owner);
+    e.target.disabled = true; msg.textContent = "extracting…";
+    try {
+      const r = await post(W("admin/polypizza/import"), { cid, owner });
+      m.imported = r.id; st.ppImported = (st.ppImported || 0) + (r.existing ? 0 : 1); ownerCache = null;
+      renderFacets(); renderResults();
+      $("[data-imp]", el).innerHTML = `<div>${r.existing ? "Already" : "Imported"} as <a href="#" data-open="${esc(r.id)}">${esc(r.label || r.id)}</a> for ${esc(r.owner)}.</div>`;
+      el.querySelector("[data-open]").addEventListener("click", (ev) => { ev.preventDefault(); open(r.id); });
+    } catch (err) { msg.innerHTML = `<span class="err">${esc(err.message)}</span>`; e.target.disabled = false; }
+  });
+}
+
+// ---- tools: gc (report, then confirm) and the heavy jobs, each as the real command in an ops terminal.
+async function toolsPanel() {
+  const el = panelShell("Catalog tools", `<div class="as-form">
+    <div class="as-lhead">Clean up (gc)</div>
+    <div class="sub">Files in the asset store that no row and no world on disk points at, and rows whose file is gone.
+      Reports first; deleting takes a catalog snapshot first.</div>
+    <div class="as-frow"><button class="small" data-gc>find them</button><span class="sub" data-gcmsg></span></div>
+    <div data-gcout></div>
+    <div class="as-lhead">Jobs</div>
+    <div class="sub">Each opens a terminal tab running the real command. One that writes the catalog takes a snapshot first.</div>
+    <div data-jobs class="sub">loading…</div></div>`);
+  const gcOut = $("[data-gcout]", el), gcMsg = $("[data-gcmsg]", el);
+  $("[data-gc]", el).onclick = async () => {
+    gcMsg.textContent = "reading every world…"; gcOut.innerHTML = "";
+    try {
+      const r = await post(W("admin/gc"), {});
+      gcMsg.textContent = "";
+      if (!r.files.length && !r.rows.length) { gcOut.innerHTML = `<div class="sub">Nothing to collect (${r.present} files, ${r.docs} world documents read).</div>`; return; }
+      gcOut.innerHTML = `<div>${r.files.length} unreferenced file${r.files.length === 1 ? "" : "s"}, ${fmtBytes(r.bytes)}${r.rows.length ? `, and ${r.rows.length} row${r.rows.length === 1 ? "" : "s"} with no file` : ""} (${r.docs} world documents read).</div>
+        <div class="as-gclist mono sub">${r.files.slice(0, 30).map((f) => `<div>${esc(f.name)} · ${fmtBytes(f.size)}</div>`).join("")}${r.files.length > 30 ? `<div>… ${r.files.length - 30} more</div>` : ""}
+          ${r.rows.slice(0, 20).map((x) => `<div>row ${esc(x.label || x.id)} (no file)</div>`).join("")}</div>
+        <div class="as-frow"><button class="small danger" data-sweep>delete them</button></div>`;
+      $("[data-sweep]", gcOut).onclick = async (e) => {
+        e.target.disabled = true; gcMsg.textContent = "deleting…";
+        try {
+          const s = await post(W("admin/gc/sweep"));
+          gcMsg.textContent = ""; gcOut.innerHTML = `<div>Deleted ${s.deleted} files (${fmtBytes(s.bytes)})${s.rows_deleted ? ` and ${s.rows_deleted} rows` : ""}.${s.snapshot ? ` <span class="mono sub">snapshot: ${esc(s.snapshot)}</span>` : ""}</div>`;
+          load(false);
+        } catch (err) { gcMsg.innerHTML = `<span class="err">${esc(err.message)}</span>`; }
+      };
+    } catch (err) { gcMsg.innerHTML = `<span class="err">${esc(err.message)}</span>`; }
+  };
+  const jobsEl = $("[data-jobs]", el);
+  let j;
+  try { j = await get("/api/jobs"); } catch (err) { jobsEl.innerHTML = `<span class="err">${esc(err.message)}</span>`; return; }
+  jobsEl.innerHTML = j.jobs.map((x) => `<div class="as-job"><button class="small" data-job="${x.job}">${x.job}</button> <span class="sub">${esc(x.about)}</span>
+    ${x.job === "refresh-models" ? `<label class="cb sub"><input type="checkbox" data-force> --force</label>` : ""}
+    ${x.job === "import-capture" ? `<div class="as-frow"><select data-capture>${j.captures.map((c) => `<option>${esc(c)}</option>`).join("")}</select>
+      <label class="cb sub"><input type="checkbox" data-commit> commit (otherwise a dry run)</label></div>` : ""}</div>`).join("");
+  jobsEl.querySelectorAll("[data-job]").forEach((b) => b.onclick = async () => {
+    const body = { job: b.dataset.job, force: !!$("[data-force]", jobsEl)?.checked && b.dataset.job === "refresh-models" };
+    if (body.job === "import-capture") { body.capture = $("[data-capture]", jobsEl).value; body.commit = $("[data-commit]", jobsEl).checked; }
+    b.disabled = true;
+    try {
+      const r = await post("/api/jobs", body);
+      setTimeout(() => window.showTab?.(r.proc.id), 200);           // ops.js: the terminal tab for it
+    } catch (err) { b.insertAdjacentHTML("afterend", ` <span class="err">${esc(err.message)}</span>`); }
+    b.disabled = false;
+  });
 }
 
 // ------------------------------------------------------------------------------------------- entry

@@ -6486,3 +6486,85 @@ def test_admin_asset_clips_ranks_for_a_model_and_refuses_anything_else(srv, clie
     assert r["ok"] and r["rig_sig"] == "s1"
     assert r["hidden"] == {"no_file": 1}                         # no bytes in the store: not offered
     assert client.get("/admin/assets/c.glb/clips").json()["ok"] is False
+
+
+# ---- the Assets tab's writes (docs/specs/ops.md §7.5, §7.6) ----------------------------------------
+
+def test_admin_update_curates_any_owners_row_and_never_publishes_a_real_person(srv, client):
+    _seed_asset(srv, "a1.glb", "bob/agents/outdoor", label="oak", rating=3)
+    r = client.post("/admin/assets/a1.glb/update", json={"label": "old oak", "tags": "tree", "favorite": True,
+                                                        "public": False, "default_for": "tree",
+                                                        "reject_for": "bush", "rating": 0}).json()
+    assert r["ok"], r
+    rec = srv.library.get("a1.glb")
+    assert (rec["label"], rec["tags"], rec["favorite"], rec["public"], rec["rating"]) == ("old oak", "tree", 1, 0, None)
+    assert rec["scope"] == "bob/agents/outdoor", "curating never moves a row to another owner"
+    d = client.get("/admin/assets/a1.glb").json()
+    assert d["aliases"] == ["tree"] and d["rejects"] == ["bush"]
+    assert not [l for l in d["links"] if l["type"] == "reject"], "a rejection is a query, not a link"
+    client.post("/admin/assets/a1.glb/update", json={"unalias": "tree", "unreject": "bush"})
+    d = client.get("/admin/assets/a1.glb").json()
+    assert d["aliases"] == [] and d["rejects"] == []
+    assert client.post("/admin/assets/a1.glb/update", json={"kind": "spaceship"}).json()["ok"] is False
+    assert client.post("/admin/assets/a1.glb/update", json={"rating": 9}).json()["ok"] is False
+    srv.library.upsert("me.glb", kind="model", scope="daniel/agents/builder", label="me", public=0,
+                       attributes={"real_person": True})
+    r = client.post("/admin/assets/me.glb/update", json={"public": True}).json()
+    assert r["ok"] is False and "real person" in r["error"]
+    assert srv.library.get("me.glb")["public"] == 0
+
+
+def test_admin_delete_plans_then_snapshots_then_deletes_and_never_takes_a_tombstone(srv, client):
+    _seed_asset(srv, "a1.glb", "bob/agents/outdoor", label="oak")
+    _seed_asset(srv, "a2.glb", "bob/agents/outdoor", label="oak v2")
+    srv.library.add_relation("a1.glb", "x.glb", "part_of")
+    plan = client.post("/admin/assets/a1.glb/delete", json={}).json()
+    assert plan["ok"] and plan["plan"]["links"] == 1 and srv.library.get("a1.glb"), "a plan deletes nothing"
+    srv.library.supersede("a1.glb", "a2.glb")
+    r = client.post("/admin/assets/a1.glb/delete", json={"confirm": True}).json()
+    assert r["ok"] is False and "tombstone" in r["error"]
+    r = client.post("/admin/assets/a2.glb/delete", json={"confirm": True}).json()
+    assert r["ok"] and srv.library.get("a2.glb") is None
+    import sqlite3
+    snap = sqlite3.connect(r["snapshot"])
+    assert snap.execute("SELECT label FROM assets WHERE id='a2.glb'").fetchone() == ("oak v2",), \
+        "the snapshot holds the row as it was before the delete"
+
+
+def test_admin_snapshots_are_pruned_to_the_newest(srv, client, monkeypatch):
+    monkeypatch.setattr(srv, "_SNAPSHOT_KEEP", 2)
+    paths = [client.post("/admin/snapshot", json={"why": "bulk job"}).json()["snapshot"] for _ in range(3)]
+    from pathlib import Path
+    assert "library-bulk-job-" in paths[0]
+    assert [Path(p).exists() for p in paths] == [False, True, True]
+
+
+def test_admin_import_catalogs_for_the_owner_and_leaves_existing_bytes_alone(srv, client):
+    from conftest import TINY_PNG
+    q = {"filename": "sunset.png", "owner": "bob/agents/outdoor"}
+    r = client.post("/admin/assets/import", params=q, content=TINY_PNG).json()
+    assert r["ok"] and r["kind"] == "image" and not r.get("existing")
+    assert srv.library.get(r["id"])["scope"] == "bob/agents/outdoor"
+    again = client.post("/admin/assets/import", params={**q, "owner": "alice"}, content=TINY_PNG).json()
+    assert again["existing"] and again["owner"] == "bob/agents/outdoor"
+    assert srv.library.get(r["id"])["scope"] == "bob/agents/outdoor", "an import never re-owns a row"
+    assert client.post("/admin/assets/import", params={**q, "owner": "../x"}, content=TINY_PNG).json()["ok"] is False
+    bad = client.post("/admin/assets/import", params={**q, "filename": "notes.txt"}, content=b"hello").json()
+    assert bad["ok"] is False
+
+
+def test_admin_polypizza_lists_previews_and_imports_without_placing(srv, client, tmp_path):
+    from conjure.assets import AssetResolver
+    srv.resolver = AssetResolver(None, srv.ASSET_CACHE, local_dir=_poly_collection(tmp_path / "pp"))
+    r = client.get("/admin/polypizza").json()
+    assert r["ok"] and r["all"] == 3 and r["imported"] == 0
+    cid = next(m["cid"] for m in r["rows"] if m["title"] == "Beagle")
+    assert client.get("/admin/polypizza/file", params={"cid": cid}).content.endswith(b"beagle")
+    n = len(_entities(client))
+    imp = client.post("/admin/polypizza/import", json={"cid": cid, "owner": "bob/agents/outdoor"}).json()
+    assert imp["ok"] and srv.library.get(imp["id"])["scope"] == "bob/agents/outdoor"
+    assert len(_entities(client)) == n, "importing is not placing"
+    r = client.get("/admin/polypizza", params={"which": "missing"}).json()
+    assert r["imported"] == 1 and "Beagle" not in [m["title"] for m in r["rows"]]
+    again = client.post("/admin/polypizza/import", json={"cid": cid, "owner": "alice"}).json()
+    assert again["existing"] and again["owner"] == "bob/agents/outdoor"

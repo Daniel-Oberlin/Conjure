@@ -36,7 +36,15 @@ STATIC = Path(__file__).parent / "static"
 COOKIE = "conjure_ops"
 # What the Assets tab may read from the world server (spec §7): the catalog routes and the asset bytes.
 WORLD_READS = re.compile(r"^(admin/assets(/[^/]+(/(skeleton|thumb|clips))?)?|assets/[^/]+)$")
+WORLD_READS_MORE = re.compile(r"^admin/polypizza(/file)?$")
 WORLD_THUMB_PUT = re.compile(r"^admin/assets/[^/]+/thumb$")
+# The writes it forwards (spec §7.5, §7.6), each by name, with the most it will carry.
+WORLD_WRITES = [
+    (re.compile(r"^admin/assets/[^/]+/(update|delete)$"), 64 << 10),
+    (re.compile(r"^admin/gc(/sweep)?$"), 4 << 10),
+    (re.compile(r"^admin/polypizza/import$"), 4 << 10),
+    (re.compile(r"^admin/assets/import$"), 512 << 20),       # one file per request; a figure GLB is ~100 MB
+]
 PASS_HEADERS = {"content-type", "content-length", "content-range", "accept-ranges", "cache-control", "etag",
                 "last-modified"}
 
@@ -46,6 +54,42 @@ class StartReq(BaseModel):
     profile: str = "default"
     extra_args: list[str] = []
     title: str = ""
+
+
+class JobReq(BaseModel):
+    job: str
+    capture: str = ""            # import-capture: a folder name under temp/vrh
+    commit: bool = False         # import-capture: write, rather than the dry run
+    force: bool = False          # refresh-models --force
+
+
+# Heavy catalog jobs (spec §7.6): run as the real command in an ops terminal, never as a web form. Each
+# says whether it writes the catalog; one that does gets a snapshot first, through the world server (ops
+# never opens library.db).
+CAPTURES = ROOT / "temp" / "vrh"
+JOBS = {
+    "reindex": ("embed every catalogued asset that has no vector yet", True),
+    "caption": ("label the assets that have none (image → text)", True),
+    "refresh-models": ("re-derive model attributes and clip signatures from their bytes", True),
+    "import-capture": ("import one reconstructed capture (temp/vrh/<name>); dry run unless committed", True),
+}
+
+
+def job_argv(req: JobReq) -> tuple[list[str], bool]:
+    """The command for a job, and whether it writes. ValueError for anything not on the list."""
+    import sys
+    py = sys.executable
+    if req.job in ("reindex", "caption"):
+        return [py, "-m", "conjure.ctl", req.job], True
+    if req.job == "refresh-models":
+        return [py, "-m", "conjure.ctl", "refresh-models", *(["--force"] if req.force else [])], True
+    if req.job == "import-capture":
+        name = req.capture.strip()
+        if not name or not re.fullmatch(r"[A-Za-z0-9_.-]+", name) or name.startswith(".") \
+                or not (CAPTURES / name).is_dir():
+            raise ValueError(f"no capture {name!r} under temp/vrh")
+        return [py, "scripts/import_capture.py", f"temp/vrh/{name}", *(["--commit"] if req.commit else [])], req.commit
+    raise ValueError(f"no job {req.job!r}")
 
 
 class CliReq(BaseModel):
@@ -362,7 +406,7 @@ def create_app(store: Store | None = None, autostart: bool = True) -> FastAPI:
     # cannot set currentTime on an mp3, and the clip viewer's voice sync is a seek.
     @app.get("/api/world/{path:path}")
     async def world_proxy(path: str, request: Request):
-        if not WORLD_READS.match(path) or any(seg in (".", "..") or ".." in seg for seg in path.split("/")):
+        if not (WORLD_READS.match(path) or WORLD_READS_MORE.match(path)) or any(seg in (".", "..") or ".." in seg for seg in path.split("/")):
             return _err("not a forwarded route", 404)
         url = f"{status.world_url}/{path}"
         fwd = {k: v for k, v in request.headers.items() if k.lower() in ("range", "if-range", "if-none-match",
@@ -401,6 +445,57 @@ def create_app(store: Store | None = None, autostart: bool = True) -> FastAPI:
         except httpx.HTTPError:
             return _err("the world server is down", 502)
         return Response(r.content, status_code=r.status_code, media_type=r.headers.get("content-type"))
+
+    # The writes (§7.5, §7.6): named routes only, bounded. The page posts JSON, or a file's bytes for an import.
+    @app.post("/api/world/{path:path}")
+    async def world_proxy_post(path: str, request: Request):
+        limit = next((n for rx, n in WORLD_WRITES if rx.match(path)), None)
+        if limit is None or ".." in path:
+            return _err("not a forwarded route", 404)
+        if int(request.headers.get("content-length") or 0) > limit:
+            return _err("too large", 413)
+        data = await request.body()
+        if len(data) > limit:
+            return _err("too large", 413)
+        try:
+            r = await app.state.proxy.post(f"{status.world_url}/{path}", params=request.query_params, content=data,
+                                           headers={"content-type": request.headers.get("content-type",
+                                                                                        "application/json")},
+                                           timeout=httpx.Timeout(600.0))
+        except httpx.HTTPError:
+            return _err("the world server is down", 502)
+        return Response(r.content, status_code=r.status_code, media_type=r.headers.get("content-type"))
+
+    # ---- catalog jobs, in a terminal (§7.6)
+    @app.get("/api/jobs")
+    async def jobs():
+        caps = sorted(p.name for p in CAPTURES.iterdir() if p.is_dir() and not p.name.startswith(".")) \
+            if CAPTURES.is_dir() else []
+        return {"ok": True, "jobs": [{"job": k, "about": v[0]} for k, v in JOBS.items()], "captures": caps}
+
+    @app.post("/api/jobs")
+    async def run_job(req: JobReq):
+        try:
+            argv, writes = job_argv(req)
+        except ValueError as e:
+            return _err(str(e))
+        snap = None
+        if writes:
+            try:
+                r = await app.state.proxy.post(f"{status.world_url}/admin/snapshot", json={"why": req.job})
+                snap = r.json().get("snapshot")
+            except (httpx.HTTPError, ValueError):
+                snap = None
+            if not snap:
+                return _err("the world server could not take a snapshot of the catalog first, so the job did "
+                            "not start (is it running?)", 502)
+        import shlex
+        cmd = shlex.join(argv)
+        if snap:
+            cmd = f"echo {shlex.quote('snapshot: ' + snap)}; {cmd}"
+        svc = {"label": "Job", "single": False, "shell": cmd}
+        p = await sup.start("job", svc, req.job, {"args": [], "env": {}}, None, title=f"job:{req.job}")
+        return {"ok": True, "proc": p.summary(), "snapshot": snap}
 
     # ---- websockets
     def _ws_authed(ws: WebSocket) -> bool:

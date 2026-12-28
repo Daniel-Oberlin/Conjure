@@ -150,7 +150,7 @@ def test_world_reads_are_forwarded_only_for_the_assets_routes(tmp_path):
         for bad in ("admin/clients", "admin/delete", "state", "admin/assets/../state", "assets/..",
                     "admin/assets/a/b/c"):
             assert c.get(f"/api/world/{bad}", headers=auth).status_code == 404, bad
-        assert c.post("/api/world/admin/assets", headers=auth).status_code == 405   # reads only
+        assert c.post("/api/world/admin/assets", headers=auth).status_code == 404   # not a forwarded write
         assert len(seen) == n                                                        # none reached it
         # ...and one write: a thumbnail the page rendered (§7.4), to that route only, bounded.
         assert c.put("/api/world/admin/assets/m.glb/thumb?rev=1", content=b"img").status_code == 401
@@ -164,3 +164,86 @@ def test_world_reads_are_forwarded_only_for_the_assets_routes(tmp_path):
         assert c.put("/api/world/admin/assets/m.glb/thumb", content=b"x" * ((1 << 20) + 1),
                      headers=auth).status_code == 413
         assert len(seen) == n
+
+
+def test_world_writes_are_forwarded_by_name_and_bounded(tmp_path):
+    """The Assets tab's writes (spec §7.5, §7.6): named routes only, each with its own size limit."""
+    import httpx
+    from fastapi.testclient import TestClient
+
+    from conjure.ops.server import create_app
+    seen = []
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path, len(request.content)))
+        return httpx.Response(200, json={"ok": True})
+
+    s = _store(tmp_path, "procs: {}")
+    app = create_app(s, autostart=False)
+    auth = {"Authorization": f"Bearer {s.token}"}
+    with TestClient(app) as c:
+        app.state.proxy = httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+        assert c.post("/api/world/admin/assets/a.glb/update", json={}).status_code == 401
+        for ok in ("admin/assets/a.glb/update", "admin/assets/a.glb/delete", "admin/gc", "admin/gc/sweep",
+                   "admin/polypizza/import", "admin/assets/import?filename=x.png&owner=bob"):
+            assert c.post(f"/api/world/{ok}", json={}, headers=auth).status_code == 200, ok
+        n = len(seen)
+        for bad in ("admin/delete", "admin/tree", "update_asset", "admin/assets/a.glb", "admin/assets/a.glb/update/x",
+                    "admin/snapshot", "admin/assets/a/b/update"):
+            assert c.post(f"/api/world/{bad}", json={}, headers=auth).status_code == 404, bad
+        assert c.post("/api/world/admin/assets/a.glb/update", content=b"x" * (70 << 10),
+                      headers=auth).status_code == 413
+        assert len(seen) == n, "nothing refused reached the world server"
+        r = c.post("/api/world/admin/assets/import?filename=m.glb&owner=bob", content=b"x" * (2 << 20), headers=auth)
+        assert r.status_code == 200 and seen[-1][2] == 2 << 20, "an import carries a whole file"
+        assert c.get("/api/world/admin/polypizza?q=cow", headers=auth).status_code == 200
+        assert c.get("/api/world/admin/polypizza/file?cid=x", headers=auth).status_code == 200
+
+
+def test_jobs_run_the_real_command_and_a_writing_job_needs_a_snapshot(tmp_path, monkeypatch):
+    import httpx
+    from fastapi.testclient import TestClient
+
+    from conjure.ops import server as ops
+    caps = tmp_path / "vrh"
+    (caps / "jane").mkdir(parents=True)
+    monkeypatch.setattr(ops, "CAPTURES", caps)
+    argv, writes = ops.job_argv(ops.JobReq(job="import-capture", capture="jane"))
+    assert argv[1:] == ["scripts/import_capture.py", "temp/vrh/jane"] and writes is False, "dry by default"
+    argv, writes = ops.job_argv(ops.JobReq(job="import-capture", capture="jane", commit=True))
+    assert argv[-1] == "--commit" and writes
+    assert ops.job_argv(ops.JobReq(job="refresh-models", force=True))[0][-2:] == ["refresh-models", "--force"]
+    for bad in (ops.JobReq(job="rm"), ops.JobReq(job="import-capture", capture="../etc"),
+                ops.JobReq(job="import-capture", capture="nobody")):
+        with pytest.raises(ValueError):
+            ops.job_argv(bad)
+
+    world_up = {"v": False}
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        if not world_up["v"]:
+            raise httpx.ConnectError("down")
+        return httpx.Response(200, json={"ok": True, "snapshot": "/snaps/library-reindex.db"})
+
+    s = _store(tmp_path, "procs: {}")
+    app = ops.create_app(s, autostart=False)
+    auth = {"Authorization": f"Bearer {s.token}"}
+    started = []
+
+    async def fake_start(name, svc, prof_name, prof, extra=None, title=""):
+        started.append(svc["shell"])
+        class P:  # noqa: D401 — the bits run_job reads
+            def summary(self):
+                return {"id": "job-1"}
+        return P()
+
+    with TestClient(app) as c:
+        app.state.proxy = httpx.AsyncClient(transport=httpx.MockTransport(upstream))
+        monkeypatch.setattr(app.state.sup, "start", fake_start)
+        assert c.get("/api/jobs", headers=auth).json()["captures"] == ["jane"]
+        r = c.post("/api/jobs", json={"job": "reindex"}, headers=auth)
+        assert r.status_code == 502 and not started, "no snapshot, no job"
+        world_up["v"] = True
+        r = c.post("/api/jobs", json={"job": "reindex"}, headers=auth).json()
+        assert r["ok"] and r["snapshot"] == "/snaps/library-reindex.db"
+        assert "conjure.ctl reindex" in started[-1] and "snapshot:" in started[-1]

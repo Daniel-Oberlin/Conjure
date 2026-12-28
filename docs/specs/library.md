@@ -482,7 +482,10 @@ plan (`conjure/skeleton_view.py`), and `/admin/assets/<id>/thumb` a cached WEBP 
 for a model or clip the ops page's own rendering, stored by `PUT` with a `rev` (ops.md §7.4). Nothing in the
 catalog changes; thumbnails are cache. `/admin/assets/<id>/clips` is the clips a model can play, from
 `clips_for_model` (its rig signature, what shipped with it, every live clip sharing the signature, which are
-voiced), ranked and filtered by `clip_choice.rank` (ops.md §7.3).
+voiced), ranked and filtered by `clip_choice.rank` (ops.md §7.3). The operator's writes (`/admin/assets/<id>/update`, `/delete`,
+`/admin/assets/import`, `/admin/polypizza/import`, `/admin/snapshot`, `/admin/gc/sweep`) act on any owner's
+row and are specified in ops.md §7.5–7.6; every destructive or bulk one copies the catalog first with
+`AssetLibrary.snapshot` (SQLite's backup API) into `snapshots/`.
 
 **Ownership:** `library.grant(id, scope)` / `revoke` / `transfer(id, from, to)` / `owners(id)` (§5a).
 **Relations:** `add_relation(from, to, type)`, `related(id, type, reverse=)`, `relations_of(id)`.

@@ -602,3 +602,17 @@ def test_browse_summarises_a_splat_avatar_by_its_splats_not_its_proxy(tmp_path):
                                                       "40k": {"ply": "g.ply", "splats": 40000}}}})
     attrs = lib.browse()["rows"][0]["attrs"]
     assert attrs["splats"] == 159325 and "splat" not in attrs               # the count, not the bag
+
+
+def test_aliases_and_rejections_can_be_lifted_and_a_snapshot_is_consistent(tmp_path):
+    import sqlite3
+    lib = AssetLibrary(tmp_path / "library.db")
+    lib.upsert("a.glb", kind="model", label="oak")
+    lib.set_alias("Tree", "a.glb")
+    lib.reject("a.glb", "Bush")
+    assert lib.rejects_of("a.glb") == ["bush"]
+    assert lib.remove_alias("tree", "a.glb") and lib.aliases_of("a.glb") == []
+    assert lib.unreject("a.glb", "BUSH") and lib.rejects_of("a.glb") == []
+    lib.upsert("b.glb", kind="model", label="pine")              # committed to the WAL, maybe not the main file
+    snap = lib.snapshot(tmp_path / "snaps" / "s.db")
+    assert sqlite3.connect(snap).execute("SELECT count(*) FROM assets").fetchone() == (2,)

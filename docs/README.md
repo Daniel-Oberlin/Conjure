@@ -63,7 +63,8 @@ split exists so a spec can be trusted: nothing in it is a plan, an intention, or
   director's surface tools, and openings and edges. ([backlog](./backlogs/worlds-surfaces.md))
 - **[specs/ops.md](./specs/ops.md)** — the **ops dashboard** (`python -m conjure.ops`): services and
   profiles, the mprocs import, the argparse-driven profile form, PTY terminals in the browser, the status
-  endpoints it reads, token access, and the Assets tab: the whole catalog, with stick-figure clip previews.
+  endpoints it reads, token access, and the Assets tab: the whole catalog, previewed (clips on stick figures or
+  their models), curated, deleted behind a snapshot, and added to (uploads, the Poly Pizza folder, jobs).
   ([backlog](./backlogs/ops.md))
 - **[specs/library.md](./specs/library.md)** — the **asset catalog**: keying on intent rather than
   output bytes, the core+attributes record, one write-through for every ingest path, staged search

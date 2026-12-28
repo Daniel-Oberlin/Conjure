@@ -32,7 +32,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -3614,6 +3614,8 @@ async def admin_asset(asset_id: str) -> dict:
         attrs = {}
     links = []
     for edge in library.relations_of(asset_id):
+        if edge["type"] == "reject":              # its other end is a query, not an asset: listed as `rejects`
+            continue
         other = library.get(edge["other"]) or {}
         links.append({**edge, "label": (other.get("label") or "").strip(), "kind": other.get("kind"),
                       "missing": not other})
@@ -3630,7 +3632,7 @@ async def admin_asset(asset_id: str) -> dict:
     except ValueError:
         row["params"] = params
     return {"ok": True, "asset": row, "attributes": attrs, "owners": library.owners(asset_id),
-            "aliases": library.aliases_of(asset_id), "links": links,
+            "aliases": library.aliases_of(asset_id), "rejects": library.rejects_of(asset_id), "links": links,
             "replaced": [{"id": r["id"], "label": r.get("label")} for r in library.superseded(asset_id)],
             "file": file, "real_person": _is_real_person(rec),
             "used": await asyncio.to_thread(namespace.asset_uses, asset_id)}
@@ -3742,6 +3744,259 @@ async def admin_asset_thumb(asset_id: str, w: int = 320, rev: int = 1) -> FileRe
         except OSError as exc:                            # not an image Pillow can read
             raise HTTPException(status_code=415, detail=f"cannot thumbnail: {exc}") from exc
     return FileResponse(dst, media_type="image/webp", headers={"Cache-Control": "max-age=86400"})
+
+
+# ---- the Assets tab's writes (docs/specs/ops.md §7.5) ------------------------------------------------
+#
+# Operator writes over any owner's rows. The director's `update_asset` / `delete_asset` take their scope from
+# the agent (a capability), so they cannot serve an operator; these are told nothing about scope and act on
+# the row as it is. Ops forwards only these (by name) and is the gate.
+#
+# **Every destructive or bulk write takes a snapshot first** (decided with Daniel, 2026-12-27): the whole
+# catalog, through SQLite's backup API, into `snapshots/` beside it. Rather than soft-delete with undo:
+# a snapshot covers every write the same way, and restoring is copying one file back with the server down.
+
+_SNAPSHOT_KEEP = 40                       # ~7.5 MB each today: a few hundred MB at worst, pruned oldest first
+_ADMIN_KINDS = ("image", "photo", "skybox", "grounded_skybox", "model", "animation", "audio", "set")
+_SCOPE_RE = re.compile(r"^[A-Za-z0-9_.-]+(/agents/[A-Za-z0-9_.-]+)?$")
+
+
+def _snapshot(why: str) -> str:
+    """Copy the catalog before a destructive or bulk write; return the copy's path. Keeps the newest
+    `_SNAPSHOT_KEEP` this route made (named `library-<why>-<time>.db`), never touching hand-made ones."""
+    tag = re.sub(r"[^a-z0-9-]+", "-", why.lower()).strip("-")[:32] or "write"
+    folder = library.path.parent / "snapshots"
+    dest = library.snapshot(folder / f"library-{tag}-{time.strftime('%Y%m%d-%H%M%S')}-{uuid4().hex[:4]}.db")
+    made = sorted(folder.glob("library-*.db"), key=lambda p: p.stat().st_mtime)
+    for old in made[:-_SNAPSHOT_KEEP]:
+        old.unlink(missing_ok=True)
+    print(f"[library] snapshot before {why} → {dest}", flush=True)
+    return str(dest)
+
+
+class AdminSnapshotRequest(BaseModel):
+    why: str = "manual"
+
+
+@app.post("/admin/snapshot")
+async def admin_snapshot(req: AdminSnapshotRequest) -> dict:
+    """A catalog snapshot on request: what ops takes before starting a bulk job that writes the catalog."""
+    return {"ok": True, "snapshot": await asyncio.to_thread(_snapshot, req.why)}
+
+
+class AdminUpdateRequest(BaseModel):
+    label: Optional[str] = None
+    query: Optional[str] = None
+    tags: Optional[str] = None
+    notes: Optional[str] = None
+    kind: Optional[str] = None
+    rating: Optional[int] = None          # 0 clears it
+    favorite: Optional[bool] = None
+    public: Optional[bool] = None
+    default_for: Optional[str] = None     # pin an alias to this asset
+    reject_for: Optional[str] = None      # never offer it for this query
+    unalias: Optional[str] = None
+    unreject: Optional[str] = None
+
+
+@app.post("/admin/assets/{asset_id}/update")
+async def admin_asset_update(asset_id: str, req: AdminUpdateRequest) -> dict:
+    """Curate one row, whoever owns it. Each field given is set; an empty string clears a text field."""
+    rec = _asset_or_404(asset_id)
+    if req.public and _is_real_person(rec):
+        return {"ok": False, "error": f"{rec.get('label')!r} is an avatar of a real person. Their consent covers "
+                                      "private use only, so it can never be made public."}
+    if req.kind is not None and req.kind not in _ADMIN_KINDS:
+        return {"ok": False, "error": f"no kind {req.kind!r} (one of {', '.join(_ADMIN_KINDS)})"}
+    if req.rating is not None and not 0 <= req.rating <= 5:
+        return {"ok": False, "error": "a rating is 1 to 5, or 0 to clear it"}
+    if req.kind is not None and req.kind != rec.get("kind") and rec.get("superseded_by"):
+        return {"ok": False, "error": "a retired row keeps its kind"}
+    ok, err = library.update(asset_id, label=req.label, query=req.query, tags=req.tags, notes=req.notes,
+                             rating=None if req.rating is None else (req.rating or None),
+                             kind=None if req.kind == rec.get("kind") else req.kind,
+                             favorite=req.favorite, public=req.public,
+                             default_for=(req.default_for or "").strip() or None,
+                             reject_for=(req.reject_for or "").strip() or None)
+    if not ok:
+        return {"ok": False, "error": err}
+    if req.rating == 0:                   # upsert skips None, so clearing is its own write
+        with library._lock:
+            library._db.execute("UPDATE assets SET rating=NULL WHERE id=?", (asset_id,))
+            library._db.commit()
+    if req.unalias:
+        library.remove_alias(req.unalias, asset_id)
+    if req.unreject:
+        library.unreject(asset_id, req.unreject)
+    return {"ok": True, "id": asset_id}
+
+
+class AdminDeleteRequest(BaseModel):
+    confirm: bool = False
+
+
+@app.post("/admin/assets/{asset_id}/delete")
+async def admin_asset_delete(asset_id: str, req: AdminDeleteRequest) -> dict:
+    """Delete one row. Without `confirm`, what deleting it would touch; with it, a snapshot and the delete.
+    The row, its FTS entry, aliases, links and vector go; the file stays for `gc`, since a placed entity
+    may still draw it. A tombstone (a retired row) is never deleted (library.md "Supersession")."""
+    rec = _asset_or_404(asset_id)
+    if rec.get("superseded_by"):
+        return {"ok": False, "error": "a retired row is a tombstone and is never deleted: a world that "
+                                      "placed it still renders, and the tombstone is what names it"}
+    links = library.relations_of(asset_id)
+    used = await asyncio.to_thread(namespace.asset_uses, asset_id)
+    plan = {"id": asset_id, "label": rec.get("label"), "kind": rec.get("kind"), "owners": library.owners(asset_id),
+            "links": len([e for e in links if e["type"] != "reject"]), "aliases": library.aliases_of(asset_id),
+            "replaced": len(library.superseded(asset_id)), "used": used}
+    if not req.confirm:
+        return {"ok": True, "plan": plan}
+    snap = await asyncio.to_thread(_snapshot, f"delete-{Path(asset_id).stem}")
+    ok, err = library.delete(asset_id)
+    if not ok:
+        return {"ok": False, "error": err, "snapshot": snap}
+    # Rows this one superseded now point at nothing. They stay tombstones (never deleted), pointing at an id
+    # the snapshot still holds.
+    return {"ok": True, "deleted": asset_id, "snapshot": snap, "plan": plan}
+
+
+@app.post("/admin/gc/sweep")
+async def admin_gc_sweep() -> dict:
+    """`gc` with a snapshot first, for the Assets tab: the sweep also drops rows whose file is gone."""
+    found = await asyncio.to_thread(namespace.garbage)
+    if not found.get("ok"):
+        return found
+    snap = await asyncio.to_thread(_snapshot, "gc") if found.get("rows") else None
+    return {**await asyncio.to_thread(namespace.sweep), "snapshot": snap}
+
+
+# ---- adding, from the browser (§7.6) ------------------------------------------------------------------
+
+def _caption_later(ids: list[str]) -> None:
+    """Caption freshly-imported visual rows that still lack a label, in the background (best-effort)."""
+    if not ids or captioner is None:
+        return
+    rows = [r for r in (library.get(i) for i in ids) if r and r["kind"] in _VISUAL_KINDS and not r.get("label")]
+    if not rows:
+        return
+    if _EMBED_BACKGROUND:
+        task = asyncio.create_task(_caption_bg(rows))
+        _embed_tasks.add(task)
+        task.add_done_callback(_embed_tasks.discard)
+
+
+@app.post("/admin/assets/import")
+async def admin_asset_import(request: Request, filename: str, owner: str, kind: str = "",
+                             dry_run: bool = False) -> dict:
+    """One file, its bytes as the body, catalogued for `owner`. The importer sniffs it as
+    `/library/import` does (same registry, same metadata). Bytes already in the catalog are not
+    re-catalogued: content addressing makes them the same row, and importing must not move an existing
+    row to another owner or overwrite its label."""
+    from .importer import plan_import
+    if not _SCOPE_RE.match(owner):
+        return {"ok": False, "error": f"{owner!r} is not an owner (a user, or user/agents/name)"}
+    if kind and kind not in _ADMIN_KINDS + ("stereo",):
+        return {"ok": False, "error": f"no kind {kind!r}"}
+    data = await request.body()
+    if not data:
+        return {"ok": False, "error": "empty file"}
+    name = Path(filename).name or "upload"
+    plan = await asyncio.to_thread(plan_import, name, data, {"kind": kind} if kind else {})
+    if plan is None:
+        return {"ok": False, "error": f"{name}: not a file the library imports (unrecognized or invalid)"}
+    asset_id = f"{hashlib.sha256(data).hexdigest()[:16]}{plan.ext}"
+    existing = library.get(asset_id)
+    out = {"filename": name, "kind": plan.kind, "id": asset_id, "label": plan.label, "width": plan.width,
+           "height": plan.height}
+    if existing:
+        return {"ok": True, **out, "existing": True, "label": existing.get("label"), "owner": existing.get("scope")}
+    if dry_run:
+        return {"ok": True, **out, "dry_run": True}
+    stereo = plan.attributes.get("stereo")
+    embed = _first_eye(data, stereo) if stereo else data
+
+    def write() -> None:                  # the file and its row, off the loop: a figure GLB is read whole
+        (ASSET_CACHE / asset_id).write_bytes(data)
+        _catalog_asset(asset_id, kind=plan.kind, label=plan.label, width=plan.width, height=plan.height,
+                       transparent=plan.transparent, attributes=plan.attributes or None, licence=plan.licence,
+                       attribution=plan.attribution, creator=plan.creator, scope=owner,
+                       params={"source": "import", "filename": name})
+    await asyncio.to_thread(write)
+    # The embedding is queued HERE, on the loop. Inside the worker thread there is no running loop, so
+    # `_embed_asset` would run it inline: measured, the first upload waited on the embedding model loading.
+    if plan.kind in _VISUAL_KINDS:
+        _embed_asset(asset_id, image=embed)
+    _caption_later([asset_id])
+    return {"ok": True, **out, "owner": owner}
+
+
+def _collection_entry(m) -> dict:
+    held = resolver.held(m) if resolver is not None else None
+    row = library.get(f"{held}.glb") if held else None
+    return {"cid": m.cid, "title": m.title, "creator": m.creator, "pack": m.pack, "link": m.link,
+            "id": row["id"] if row else None}
+
+
+@app.get("/admin/polypizza")
+async def admin_polypizza(q: str = "", offset: int = 0, limit: int = 200, which: str = "") -> dict:
+    """The Poly Pizza collection folder, model by model, with the library row each became if it was
+    imported. `which`: "missing" for those not imported yet, "imported" for those that were."""
+    if resolver is None or resolver.local is None:
+        return {"ok": False, "error": "no Poly Pizza collection folder (CONJURE_POLY_PIZZA_DIR)"}
+    models = await asyncio.to_thread(resolver.local.models)
+    if q.strip():
+        ql = q.strip().lower()
+        models = [m for m in models if ql in f"{m.title} {m.creator} {m.pack}".lower()]
+    else:
+        models = sorted(models, key=lambda m: (m.pack, m.title.lower()))
+    rows = [_collection_entry(m) for m in models]
+    imported = sum(1 for r in rows if r["id"])
+    every = len(rows)
+    if which in ("missing", "imported"):
+        rows = [r for r in rows if bool(r["id"]) == (which == "imported")]
+    return {"ok": True, "total": len(rows), "all": every, "imported": imported, "rows": rows[offset:offset + limit]}
+
+
+@app.get("/admin/polypizza/file")
+async def admin_polypizza_file(cid: str) -> Response:
+    """A collection model's GLB, read from the folder (or its pack zip) without importing it: the preview."""
+    m = resolver.local.get(cid) if resolver is not None and resolver.local is not None else None
+    if m is None:
+        raise HTTPException(status_code=404, detail=f"no {cid!r} in the collection")
+    data = await asyncio.to_thread(resolver.local.read, m)
+    return Response(data, media_type="model/gltf-binary", headers={"Cache-Control": "max-age=3600"})
+
+
+class AdminCollectionImport(BaseModel):
+    cid: str
+    owner: str
+
+
+def _catalog_from_collection(record, scope: str | None = None) -> str:
+    """Catalog an extracted collection model (one place, shared with placing it from search_library)."""
+    model_id = f"{record.hash}.glb"
+    _catalog_asset(model_id, kind="model", label=record.title, query=record.title, licence=record.licence,
+                   attribution=record.attribution, creator=record.creator, scope=scope,
+                   attributes={"tris": record.tris, "bbox_min": record.bbox_min, "bbox_max": record.bbox_max})
+    return model_id
+
+
+@app.post("/admin/polypizza/import")
+async def admin_polypizza_import(req: AdminCollectionImport) -> dict:
+    """Import one collection model for `owner`: the same extraction placing it does, without placing it."""
+    if not _SCOPE_RE.match(req.owner):
+        return {"ok": False, "error": f"{req.owner!r} is not an owner"}
+    if resolver is None or resolver.local is None or resolver.local.get(req.cid) is None:
+        return {"ok": False, "error": f"no {req.cid!r} in the Poly Pizza collection"}
+    try:
+        record = await asyncio.to_thread(resolver.local_record, req.cid)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": f"couldn't read {req.cid!r}: {exc}"}
+    existing = library.get(f"{record.hash}.glb")
+    if existing:
+        return {"ok": True, "id": existing["id"], "existing": True, "owner": existing.get("scope")}
+    model_id = await asyncio.to_thread(_catalog_from_collection, record, req.owner)
+    return {"ok": True, "id": model_id, "owner": req.owner, "label": record.title}
 
 
 def _reanchor_moved_content_ops(applied_ops: list[dict]) -> list[dict]:
@@ -4732,10 +4987,7 @@ async def _place_from_collection(req: "PlaceCachedAssetRequest") -> dict:
         return {"ok": False, "error": f"couldn't read {req.id!r} from the collection: {exc}"}
     if record is None:
         return {"ok": False, "error": f"no model {req.id!r} in the Poly Pizza collection (removed since?)"}
-    model_id = f"{record.hash}.glb"
-    _catalog_asset(model_id, kind="model", label=record.title, query=record.title, licence=record.licence,
-                   attribution=record.attribution, creator=record.creator,
-                   attributes={"tris": record.tris, "bbox_min": record.bbox_min, "bbox_max": record.bbox_max})
+    model_id = _catalog_from_collection(record)
     library.touch(model_id)
     eid = req.name or f"ent_asset_{uuid4().hex[:6]}"
     op = _model_entity_op(eid, model_id, title=record.title, licence=record.licence,

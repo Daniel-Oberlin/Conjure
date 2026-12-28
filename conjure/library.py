@@ -365,6 +365,42 @@ class AssetLibrary:
             return [r[0] for r in self._db.execute(
                 "SELECT alias FROM aliases WHERE asset_id=? ORDER BY alias", (asset_id,)).fetchall()]
 
+    def remove_alias(self, alias: str, asset_id: str) -> bool:
+        """Unpin `alias` from `asset_id`. Only that pairing: an alias since re-pinned elsewhere is left alone."""
+        with self._lock:
+            n = self._db.execute("DELETE FROM aliases WHERE alias=? AND asset_id=?",
+                                 (normalize(alias), asset_id)).rowcount
+            self._db.commit()
+        return bool(n)
+
+    def rejects_of(self, asset_id: str) -> list[str]:
+        """The queries `asset_id` has been marked the wrong answer for (`reject`)."""
+        with self._lock:
+            return [r[0] for r in self._db.execute(
+                "SELECT to_id FROM relations WHERE from_id=? AND type='reject' ORDER BY to_id",
+                (asset_id,)).fetchall()]
+
+    def unreject(self, asset_id: str, query: str) -> bool:
+        """Lift a rejection, so `find()` may offer `asset_id` for `query` again."""
+        with self._lock:
+            n = self._db.execute("DELETE FROM relations WHERE from_id=? AND to_id=? AND type='reject'",
+                                 (asset_id, normalize(query))).rowcount
+            self._db.commit()
+        return bool(n)
+
+    def snapshot(self, dest: str | Path) -> Path:
+        """A consistent copy of the whole catalog at `dest`, through SQLite's backup API. Never `cp`: the
+        catalog runs in WAL mode, so a plain copy of the main file reads a state missing its latest commits."""
+        dest = Path(dest)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        out = sqlite3.connect(str(dest))
+        try:
+            with self._lock:
+                self._db.backup(out)
+        finally:
+            out.close()
+        return dest
+
     def touch(self, id: str) -> None:
         """Record a reuse: bump last_used (powers future LRU eviction) and use_count."""
         with self._lock:

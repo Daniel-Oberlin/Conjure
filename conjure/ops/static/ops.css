@@ -312,3 +312,27 @@ body.login { display: flex; align-items: center; justify-content: center; }
   background: rgba(11, 12, 15, .65); padding: 3px 8px; border-radius: 5px; max-width: 70vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 html.as-fs-on, html.as-fs-on body { overflow: hidden; }
 
+/* ---- Assets: curation, adding, tools (spec §7.5, §7.6) */
+.as-tools { display: flex; gap: 6px; margin-left: auto; }
+.as-tools button.on { border-color: var(--accent); color: var(--accent); }
+#pane-assets.pp #as-owner, #pane-assets.pp #as-sort, #pane-assets.pp #as-fav, #pane-assets.pp #as-retired,
+#pane-assets.pp .as-bar label, #pane-assets.pp .as-views { display: none; }
+#pane-assets.drop .as-results { outline: 2px dashed var(--accent); outline-offset: -6px; }
+.as-form { display: flex; flex-direction: column; gap: 8px; padding: 10px 0; }
+.as-form > label { display: grid; grid-template-columns: 70px 1fr; align-items: center; gap: 8px; color: var(--dim); }
+.as-form > label > textarea { font-family: var(--sans); font-size: 13px; }
+.as-frow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.as-frow label { display: flex; align-items: center; gap: 4px; color: var(--dim); }
+.as-frow select, .as-frow input { width: auto; }
+.as-frow input.grow { flex: 1 1 160px; }
+.as-form .tag a, .as-confirm a { color: var(--dim); text-decoration: none; }
+.as-form .tag a:hover { color: var(--bad); }
+.as-confirm { border: 1px solid #e06c6c55; border-radius: 6px; padding: 10px 12px; margin: 8px 0; background: #e06c6c0d; }
+.as-confirm ul { margin: 6px 0 10px; padding-left: 18px; }
+.as-drop { display: block; border: 1px dashed var(--faint); border-radius: 8px; padding: 22px; text-align: center; color: var(--dim); cursor: pointer; }
+.as-drop.on, .as-drop:hover { border-color: var(--accent); color: var(--text); }
+.as-upl > div { padding: 3px 0; border-bottom: 1px solid var(--line); }
+.as-job { padding: 4px 0; }
+.as-job .as-frow { margin: 4px 0 0 4px; }
+.as-gclist { max-height: 220px; overflow: auto; margin: 6px 0; }
+

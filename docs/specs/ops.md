@@ -120,15 +120,15 @@ one is public.
 The **assets** tab sits beside the overview: the whole library ([library.md](./library.md)), every owner in
 one view, with an owner filter rather than a page per namespace. It is the operator's view, so there is no
 scope wall here: the director's reads are walled by agent (library.md §5), and this is the other side of that
-line. In this first phase it only reads. Code: `conjure/ops/static/assets.js` (the tab) and `assets3d.js` (the
-3D previews).
+line. It browses and previews (§7.2–7.4), curates and deletes (§7.5) and adds (§7.6). Code:
+`conjure/ops/static/assets.js` (the tab) and `assets3d.js` (the 3D previews).
 
 ### 7.1 Where the data comes from
 
 The world server owns the catalog and keeps it consistent (search indexes, aliases, ownership), so ops never
 opens `library.db` itself. The page calls `GET /api/world/<path>`, which ops forwards to the world server.
-Only GET is forwarded, and only these paths (`WORLD_READS` in `conjure/ops/server.py`), plus one write, a
-rendered thumbnail (§7.4):
+Reads are forwarded only for these paths (`WORLD_READS`, `WORLD_READS_MORE` in `conjure/ops/server.py`); the
+writes are listed in §7.5 and §7.6:
 
 | Path | What it returns |
 |---|---|
@@ -138,6 +138,8 @@ rendered thumbnail (§7.4):
 | `admin/assets/<id>/clips?all=` | the clips offered to play on a model, ranked, with what was left out counted (§7.3) |
 | `admin/assets/<id>/thumb?w=` | a WEBP of an image-kind asset, 160/320/640 wide |
 | `admin/assets/<id>/thumb?rev=` | a model's or clip's rendered thumbnail, or 404 until the page has drawn one; **PUT** stores one (§7.4) |
+| `admin/polypizza?q=&which=` | the Poly Pizza collection folder, model by model, with the row each became (§7.6) |
+| `admin/polypizza/file?cid=` | a collection model's GLB, read in place, for its preview |
 | `assets/<id>` | the asset's bytes |
 
 Everything else answers 404, including any path with a `..` segment. The world server's `/admin` routes trust
@@ -293,5 +295,54 @@ screen (76–95) were drawn first, then 96–115, then 75 down to 56.
 - Measured on the dev catalog in headless Chrome (software GL): 16 model cards in ~140 s, 16 clips in 18 s.
   A real GPU is faster. Each asset is drawn once per revision, by whichever page sees it first.
 
-The PUT is the one write ops forwards (`WORLD_THUMB_PUT`): that route only, bodies over 1 MB refused at
-ops as well. Only `model` and `animation` rows take one.
+The PUT is forwarded for that route only (`WORLD_THUMB_PUT`), bodies over 1 MB refused at ops as well. Only
+`model` and `animation` rows take one.
+
+### 7.5 Curating and deleting
+
+**The tab writes through routes of its own, never the director's.** `update_asset` and `delete_asset` take
+their scope from the agent (a capability, set by its MCP server), so they cannot act for an operator. The
+`/admin/assets/<id>/…` writes are told nothing about scope and act on the row as it is, whoever owns it. Ops
+forwards a POST only for these, each with a size limit (`WORLD_WRITES`), and the world server checks every
+field again:
+
+| POST | What it does |
+|---|---|
+| `admin/assets/<id>/update` | sets label, tags, `query` ("matches"), notes, kind, rating (0 clears it), favorite, public; pins an alias (`default_for`) or a rejection (`reject_for`); `unalias` / `unreject` lift one |
+| `admin/assets/<id>/delete` | without `confirm`, the plan: links, aliases, owners, retired rows it replaced, and where it is placed. With it, a snapshot, then the delete |
+| `admin/gc` | the `gc` report: unreferenced files, and rows whose file is gone |
+| `admin/gc/sweep` | the sweep, with a snapshot first when it drops rows |
+
+- **Every destructive or bulk write takes a snapshot first** (decided 2026-12-27, instead of soft-delete
+  with undo). The whole catalog is copied with SQLite's backup API, never `cp` (it runs in WAL mode), to
+  `<data_dir>/snapshots/library-<why>-<time>.db`. The newest 40 that the server made are kept; hand-made
+  copies beside `library.db` are never touched. To restore one, stop the world server and copy it over
+  `library.db`. A gc sweep of files alone takes none: a snapshot holds rows, not bytes.
+- **Delete** removes the row, its search entry, aliases, links and vector, and leaves the file for `gc`,
+  since a placed entity can still draw it. The confirmation names the worlds it is placed in: those keep
+  drawing it, but lose its title, licence and attributes. A retired row (a tombstone, library.md
+  "Supersession") cannot be deleted, and the button says so.
+- **A real person's avatar can never be made public from here.** The checkbox is disabled, and the server
+  refuses `public: true` for any row with `attributes.real_person`.
+- A rejection's other end is a query, not an asset, so the detail lists `rejects` apart from the links.
+- The edit form sends only the fields that changed. Curating never changes a row's owner.
+
+### 7.6 Adding
+
+- **Upload**: ＋ add, or drop files on the results. Each file is one `POST admin/assets/import?filename=&owner=
+  [&kind=]` with the bytes as the body (up to 512 MB at ops). The same importer as `/library/import` sniffs it
+  (images, photos, skyboxes, stereo pairs, GLB models and clips, audio). The owner is picked from the
+  catalog's owners and remembered. Bytes already in the catalog are the same row (content addressing) and
+  are left as they are, with their owner and label: importing never re-owns a row. New visual rows are
+  embedded and captioned in the background, so the upload returns as soon as the row exists. A splat avatar
+  is a folder, imported with `python -m conjure.splat_avatar`, not here.
+- **The Poly Pizza collection** (`CONJURE_POLY_PIZZA_DIR`, 276 models today) is a second source: the
+  **Poly Pizza** button lists it, filtered to "not imported" or "in the library". Each model previews on the
+  turntable straight from the folder or its pack zip, and its card thumbnail is drawn but not stored (there
+  is no row to keep it on). `POST admin/polypizza/import {cid, owner}` runs the extraction that placing it
+  runs (`_catalog_from_collection`, shared with `place_cached_asset`), without placing it.
+- **Jobs** (⚙): `reindex`, `caption`, `refresh-models [--force]` and `import-capture <name> [--commit]`
+  each open an ops terminal tab running the real command (`POST /api/jobs`, a fixed list in `JOBS`; a
+  capture is a folder name under `temp/vrh`). A job that writes the catalog asks the world server for a
+  snapshot first (`POST /admin/snapshot`) and does not start without one; the terminal prints its path. A
+  capture import without commit is a dry run and takes none.

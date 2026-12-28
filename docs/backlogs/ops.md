@@ -15,29 +15,18 @@ Assets tab, spec §7. Decided with Daniel on 2026-12-27:
 - **One operator view across every owner**, with owner as a filter, not a page per namespace. Built.
 - **Clips must preview.** Built, as the stick figure.
 
-### Phase 2 — curation
+### Phases 2 and 3 — curation and adding: built 2026-12-28 (spec §7.5, §7.6)
 
-- Edit label, tags, notes, rating, favorite, public/private and kind, through an admin twin of `update_asset`
-  that is told explicitly which owner it is acting for. The director's `update_asset` takes its scope from
-  `CONJURE_SCOPE`, so it cannot serve an operator.
-- Pin aliases (`default_for`) and rejections (`reject_for`).
-- Delete a row, behind the snapshot, with "where it is used" shown in the confirmation. Deleting the row leaves
-  the bytes, which `gc` collects. Tombstones stay undeletable (library.md "Supersession").
-- A `gc` panel: report first (`/admin/gc`), confirm second.
-- A real person's avatar must never be made public from here (`_is_real_person`).
+Left from them:
 
-### Phase 3 — adding
-
-- Upload from the browser: a multipart twin of `POST /library/import`, which reads a path on the server's disk,
-  plus a choice of owner.
-- The Poly Pizza folder's models that have not been imported yet, as a source with an import button (the same
-  extraction `place_cached_asset` does on first placement).
-- Heavy jobs (`import_capture.py` with its dry run, `conjure-ctl reindex`, `refresh-models`, `caption`) as
-  buttons that open an ops terminal tab running the real command, rather than as web forms.
+- Grant/transfer ownership and edit links (were phase 4, still open).
+- A splat avatar folder from the browser (today `python -m conjure.splat_avatar`; it is several files and
+  a `real_person` choice).
+- Restoring a snapshot from the tab. Today: stop the world server, copy the file over `library.db`.
+- Bulk curation (tag or delete a selection). Each would take one snapshot for the batch.
 
 ### Phase 4 — later
 
-- Edit links between assets, and grant/transfer ownership (`library.grant` / `transfer`).
 - "Place this in the live world" via `place_cached_asset`.
 - Clips side by side: the real question when `1_idle` exists in 14 versions.
 - The director's staged search (`/library/search`) as a second search mode, showing its confidence tier. It is
