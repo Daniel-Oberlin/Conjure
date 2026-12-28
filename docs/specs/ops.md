@@ -370,3 +370,8 @@ which world is live is in the backlog. Code: the world-tab section of `conjure/o
   joined again on return.
 - The iframe is allowed the microphone, camera, WebXR, autoplay, fullscreen and gamepads. **pop out** opens
   the same address in its own browser tab; ↻ reloads it. `#world` links straight to the tab.
+- **Tab ids never collide with process ids.** A single-instance service's process id is its name, so the
+  world server's is `world`. The World tab's id is `@world` (a service name cannot start with `@`),
+  terminal panes are `term-<id>` while the fixed panes are `pane-<name>`, and a service cannot be named
+  `overview` or `assets`. Found live: the first version used `world` and opened this pane on a click on
+  world:default, leaving the server's terminal unreachable.

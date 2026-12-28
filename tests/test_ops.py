@@ -247,3 +247,13 @@ def test_jobs_run_the_real_command_and_a_writing_job_needs_a_snapshot(tmp_path, 
         r = c.post("/api/jobs", json={"job": "reindex"}, headers=auth).json()
         assert r["ok"] and r["snapshot"] == "/snaps/library-reindex.db"
         assert "conjure.ctl reindex" in started[-1] and "snapshot:" in started[-1]
+
+
+def test_a_service_cannot_take_the_name_of_one_of_the_pages_own_tabs(tmp_path):
+    """A single-instance service's process id is its name, and its tab id is that id: a service named
+    `assets` would open in place of the Assets tab (as the world server's did with the first World tab)."""
+    s = _store(tmp_path, "procs: {}")
+    for name in ("assets", "overview"):
+        with pytest.raises(ValueError, match="page's own tabs"):
+            s.put_service(name, {"shell": "true"})
+    s.put_service("assets2", {"shell": "true"})

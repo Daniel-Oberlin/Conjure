@@ -33,6 +33,8 @@ from ..config import CONFIG_DIR, ROOT
 OPS_FILE = CONFIG_DIR / "ops.json"
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,47}$")
+# The page's own tabs. A single-instance service's process id is its name, and its tab would take theirs.
+RESERVED = {"overview", "assets"}
 
 #: The built-in services. Order is display order. Each starts with one `default` profile.
 DEFAULT_SERVICES: dict[str, dict] = {
@@ -183,6 +185,8 @@ class Store:
     def put_service(self, name: str, spec: dict[str, Any]) -> None:
         if not NAME_RE.match(name):
             raise ValueError("a service name is lowercase letters, digits, '.', '_' or '-'")
+        if name in RESERVED and name not in self.services:
+            raise ValueError(f"{name!r} is the name of one of the page's own tabs")
         old = self.services.get(name)
         spec = dict(spec)
         spec.setdefault("profiles", (old or {}).get("profiles") or {})

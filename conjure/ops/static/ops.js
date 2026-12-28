@@ -78,7 +78,7 @@ function fmtDur(sec) {
   return Math.floor(sec / 86400) + "d";
 }
 
-function render() { renderTop(); renderServices(); renderTabs(); renderOverview(); renderTermbars(); if (activeTab === "world") { if (!worldSrc) loadWorld(false); else renderWorldBar(); } }
+function render() { renderTop(); renderServices(); renderTabs(); renderOverview(); renderTermbars(); if (activeTab === WORLD_TAB) { if (!worldSrc) loadWorld(false); else renderWorldBar(); } }
 
 function renderTop() {
   const st = S.status || {}, w = st.world, a = st.agent, live = (w && w.state) || {};
@@ -122,7 +122,7 @@ function renderServices() {
 function renderTabs() {
   const t = [`<div class="tab ${activeTab === "overview" ? "active" : ""}" data-tab="overview">◆ overview</div>`,
              `<div class="tab ${activeTab === "assets" ? "active" : ""}" data-tab="assets">▦ assets</div>`,
-             `<div class="tab ${activeTab === "world" ? "active" : ""}" data-tab="world">◉ world</div>`];
+             `<div class="tab ${activeTab === WORLD_TAB ? "active" : ""}" data-tab="${WORLD_TAB}">◉ world</div>`];
   for (const p of S.procs) {
     const dot = p.stopping ? "busy" : p.running ? "ok" : p.exit_code ? "bad" : "";
     t.push(`<div class="tab ${activeTab === p.id ? "active" : ""}" data-tab="${esc(p.id)}"><span class="dot ${dot}"></span>${esc(p.title || p.id)}${!p.running ? `<span class="x" data-close="${esc(p.id)}" title="close">×</span>` : ""}</div>`);
@@ -206,7 +206,7 @@ function renderOverview() {
 function ensureTerm(id) {
   if (terms.has(id)) return terms.get(id);
   const pane = document.createElement("div");
-  pane.className = "pane"; pane.id = "pane-" + id;
+  pane.className = "pane"; pane.id = "term-" + id;          // never "pane-": that prefix is the fixed tabs'
   pane.innerHTML = `<div class="termbar"><span class="cmd"></span><span class="meta"></span>
     <input class="search" type="search" placeholder="find…">
     <button class="small" data-act="restart" data-id="${esc(id)}">restart</button>
@@ -258,6 +258,9 @@ function worldBase() {
   const local = (S.status || {}).urls?.world;
   return local && location.protocol === "http:" && /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? local : null;
 }
+// Its tab id starts with "@", which no process id can (service names start with a letter or digit): as
+// "world" it was the world SERVER's id too, and clicking world:default opened this pane instead of its terminal.
+const WORLD_TAB = "@world";
 const W_KEEP = "ops.world.keep", W_USER = "ops.world.user";
 let worldSrc = "";
 function worldURL() {
@@ -297,13 +300,13 @@ function leaveWorld() {
 }
 
 // Panes that are not processes. The Assets tab is its own module (assets.js), loaded after this script.
-const FIXED_TABS = new Set(["overview", "assets", "world"]);
+const FIXED_TABS = new Set(["overview", "assets", WORLD_TAB]);
 function showTab(id) {
   if (activeTab === "assets" && id !== "assets") window.OpsAssets?.deactivate();
-  if (activeTab === "world" && id !== "world") leaveWorld();
+  if (activeTab === WORLD_TAB && id !== WORLD_TAB) leaveWorld();
   activeTab = id;
   document.querySelectorAll(".pane").forEach((p) => p.classList.remove("active"));
-  if (id === "world") { $("#pane-world").classList.add("active"); if (location.hash !== "#world") history.replaceState(null, "", "#world"); loadWorld(false); setTimeout(() => $("#world-frame").focus(), 50); }
+  if (id === WORLD_TAB) { $("#pane-world").classList.add("active"); if (location.hash !== "#world") history.replaceState(null, "", "#world"); loadWorld(false); setTimeout(() => $("#world-frame").focus(), 50); }
   else if (id === "overview") { $("#pane-overview").classList.add("active"); if (location.hash) history.replaceState(null, "", location.pathname); }
   else if (id === "assets") { $("#pane-assets").classList.add("active"); window.OpsAssets?.activate(); }
   else { const t = ensureTerm(id); t.pane.classList.add("active"); requestAnimationFrame(() => { try { t.fit.fit(); } catch {} t.term.focus(); }); }
@@ -449,6 +452,6 @@ function editService(sn) {
 setInterval(() => { renderTermbars(); }, 1000);
 connectEvents();
 // A link to #assets or #assets/<id> opens the Assets tab — once its module has loaded.
-const openFromHash = () => { if (location.hash.startsWith("#assets")) showTab("assets"); else if (location.hash === "#world") showTab("world"); };
+const openFromHash = () => { if (location.hash.startsWith("#assets")) showTab("assets"); else if (location.hash === "#world") showTab(WORLD_TAB); };
 if (window.OpsAssets) openFromHash(); else document.addEventListener("ops-assets-ready", openFromHash, { once: true });
 window.addEventListener("hashchange", openFromHash);
