@@ -320,10 +320,11 @@ class AssetLibrary:
                                    (normalize(text),)).fetchone()
         return row["asset_id"] if row else None
 
-    def clips_for_model(self, model_id: str) -> dict:
+    def clips_for_model(self, model_id: str, *, others: bool = False) -> dict:
         """What could play on a model, for the operator (every owner, no scope wall): its rig signature, the
         clips that SHIPPED with it, every live clip sharing that signature, and which of those are voiced.
-        Raw material; `clip_choice.rank` decides the order and what is left out."""
+        With `others`, also every ORIGINAL clip on another signature (`others`): what a retarget could
+        reach. Raw material; `clip_choice.rank` decides the order and what is left out."""
         with self._lock:
             row = self._db.execute("SELECT attributes FROM assets WHERE id = ?", (model_id,)).fetchone()
             try:
@@ -343,7 +344,13 @@ class AssetLibrary:
                 q = ",".join("?" * len(missing))
                 rows += [dict(zip(cols.split(", "), r)) for r in self._db.execute(
                     f"SELECT {cols} FROM assets WHERE id IN ({q})", missing)]
-            ids = [r["id"] for r in rows]
+            other_rows = [dict(zip(cols.split(", "), r)) for r in self._db.execute(
+                f"SELECT {cols} FROM assets WHERE kind = 'animation' AND superseded_by IS NULL "
+                f"AND coalesce(json_extract(attributes, '$.rig_sig'), '') NOT IN ('', ?) "
+                f"AND json_extract(attributes, '$.retargeted_from') IS NULL", (sig,))] if others and sig else []
+            have = {r["id"] for r in rows}
+            other_rows = [r for r in other_rows if r["id"] not in have]
+            ids = [r["id"] for r in rows + other_rows]
             voiced: dict[str, str] = {}
             for k in range(0, len(ids), 500):
                 chunk = ids[k:k + 500]
@@ -352,12 +359,12 @@ class AssetLibrary:
                         f"SELECT r.from_id, r.to_id FROM relations r JOIN assets a ON a.id = r.to_id "
                         f"WHERE r.type = 'voiced_by' AND a.kind = 'audio' AND r.from_id IN ({q})", chunk):
                     voiced.setdefault(clip, audio)
-        for r in rows:
+        for r in rows + other_rows:
             try:
                 r["attributes"] = json.loads(r["attributes"] or "{}")
             except (TypeError, ValueError):
                 r["attributes"] = {}
-        return {"rig_sig": sig, "shipped": shipped, "rows": rows, "voiced": voiced}
+        return {"rig_sig": sig, "shipped": shipped, "rows": rows, "voiced": voiced, "others": other_rows}
 
     def aliases_of(self, asset_id: str) -> list[str]:
         """Every alias pinned to `asset_id` — the reverse of `resolve_alias`."""

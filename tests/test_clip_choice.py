@@ -73,3 +73,23 @@ def test_a_model_with_no_rig_gets_only_what_shipped(tmp_path):
     lib.add_relation("prop.glb", "spin.glb", "shipped_with")
     out = rank(lib.clips_for_model("prop.glb"))
     assert [c["id"] for g in out["groups"] for c in g["clips"]] == ["spin.glb"]
+
+
+def test_stale_retargets_are_left_out_and_other_rigs_are_offered_to_retarget(tmp_path):
+    lib = _lib(tmp_path)
+    _clip(lib, "stale.glb", "5_idle (sig1)", retargeted_from="src5.glb", retarget_rev=2)
+    _clip(lib, "fresh.glb", "6_idle (sig1)", retargeted_from="src6.glb", retarget_rev=8)
+    _clip(lib, "src6.glb", "6_idle", sig="other", dur=7.0)        # already retargeted at the current rev
+    _clip(lib, "src5.glb", "5_idle", sig="other", dur=8.0)        # only stale: reachable again
+    _clip(lib, "pcsink.glb", "pc_sinkWash", sig="other")          # a prop: never offered
+    out = rank(lib.clips_for_model("fig.glb", others=True), retarget_rev=8)
+    groups = {g["key"]: [c["id"] for c in g["clips"]] for g in out["groups"]}
+    # rt.glb and hexbed.glb record no converter revision at all: stale as well
+    assert "stale.glb" not in sum(groups.values(), []) and out["hidden"]["stale"] == 3
+    assert "fresh.glb" in groups["retargeted"]
+    reach = groups["retargetable"]
+    assert "src5.glb" in reach and "otherrig.glb" in reach
+    assert "src6.glb" not in reach and "pcsink.glb" not in reach and "elsewhere.glb" not in reach, \
+        "already done, a prop, and a shipped clip are not offered to retarget"
+    assert [g["key"] for g in out["groups"]][-1] == "retargetable"
+    assert "retargetable" not in {g["key"] for g in rank(lib.clips_for_model("fig.glb"))["groups"]}

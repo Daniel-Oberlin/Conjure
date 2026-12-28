@@ -235,13 +235,23 @@ on it, with play/pause (space bar), scrub, speed and the clip's voice in sync. T
 3. **fits its rig**: clips authored on a rig with the same signature, by use, then kind (idle, action,
    speaking, rough), voiced before silent, then slot order;
 4. **retargeted for it**: rewritten onto this rig from another, last because the rewrite keeps only the
-   humanoid's bones.
+   humanoid's bones. A **stale** one (made by an older converter, below the current `RETARGET_REV`) is left
+   out: the room never reuses it;
+5. **can be retargeted (another rig)**: original clips on other signatures, filtered like the fits and minus
+   any already retargeted for this rig. Choosing one plays nothing; it offers **retarget it for this
+   figure**, an explicit action (`POST admin/assets/<id>/retarget {clip}`) that runs the room's own
+   conversion (`_make_retarget`, shared with `/figure/clip`), catalogs the clip for the figure's owner with
+   the source's voice, and plays it with the converter's caveats. Already made by the current converter, the
+   existing row is returned and nothing runs. Measured: akari's `1_idle` for bikini2 in 16 s end to end,
+   53 of 53 tracks bound, with its voice. A figure with no humanoid map (Tamaki) gets no such group, and the
+   picker says why.
 
-Left out, and counted under the picker with a link that shows them: clips naming a fixture (`capture_set.
+Left out, and counted under the picker with a link that shows them: stale retargets, clips naming a fixture (`capture_set.
 wants_props`; the `(rigsig)` suffix is stripped first, since its hex can spell `bed`), clips under 1°/s of body
 motion (blinks and squints: the face, or nothing), clips under 0.2 s, repeats of a performance already
 listed (same label, length and activity), and clips with no file. Clips on other signatures are never
-offered: they need a retarget, which writes the catalog, and a preview must not. Measured on Teacher's rig:
+offered to play directly: they need a retarget, which writes the catalog, so that is group 5's explicit
+button and never a side effect of choosing. Measured on Teacher's rig:
 459 bind, 22 shipped + 271 fit + 1 retargeted are offered, and 165 are left out (119 props, 24 short, 16
 repeats, 6 still).
 
@@ -312,6 +322,8 @@ field again:
 | `admin/assets/<id>/delete` | without `confirm`, the plan: links, aliases, owners, retired rows it replaced, and where it is placed. With it, a snapshot, then the delete |
 | `admin/gc` | the `gc` report: unreferenced files, and rows whose file is gone |
 | `admin/gc/sweep` | the sweep, with a snapshot first when it drops rows |
+| `admin/assets/<id>/retarget` | retarget a clip for this model's rig (§7.3); writes one clip row, no snapshot (it deletes nothing) |
+| `admin/retargets/remove` | delete every stale retarget, behind a snapshot (below) |
 
 - **Every destructive or bulk write takes a snapshot first** (decided 2026-12-27, instead of soft-delete
   with undo). The whole catalog is copied with SQLite's backup API, never `cp` (it runs in WAL mode), to
@@ -325,6 +337,12 @@ field again:
 - **A real person's avatar can never be made public from here.** The checkbox is disabled, and the server
   refuses `public: true` for any row with `attributes.real_person`.
 - A rejection's other end is a query, not an asset, so the detail lists `rejects` apart from the links.
+- **Stale retargets** (`GET admin/retargets`, ⚙ tools): retargeted clips the room never reuses, because
+  they were made by an older converter (its lookup asks for the current `RETARGET_REV`), have no rig
+  signature, or lost their source. Listed by reason, then removed together behind one snapshot; the set is
+  recomputed at removal, so a retarget made since the listing is never caught. Sources and voices are
+  untouched, and a figure that plays one again gets a fresh retarget. A stale clip's detail panel says so.
+  Measured on the dev catalog: 19 of 26.
 - The edit form sends only the fields that changed. Curating never changes a row's owner.
 
 ### 7.6 Adding
@@ -351,8 +369,7 @@ field again:
 
 The **◉ world** tab embeds the world server's own page, the one a headset opens, so you can be in the live
 world from a desktop browser: mouse to look, WASD to move, voice through the page. It shows whatever world
-is live. There is one live world per server and every client shares it, so this tab only looks; changing
-which world is live is in the backlog. Code: the world-tab section of `conjure/ops/static/ops.js`.
+is live. There is one live world per server and every client shares it; **make live…** (§8.1) changes which. Code: the world-tab section of `conjure/ops/static/ops.js`.
 
 - **Loaded from the world server's address, never through ops.** The client is dozens of scripts, a
   websocket and audio. Forwarding that would copy the world server's whole surface into ops, which forwards
@@ -375,3 +392,14 @@ which world is live is in the backlog. Code: the world-tab section of `conjure/o
   terminal panes are `term-<id>` while the fixed panes are `pane-<name>`, and a service cannot be named
   `overview` or `assets`. Found live: the first version used `world` and opened this pane on a click on
   world:default, leaving the server's terminal unreachable.
+
+### 8.1 Make live
+
+**make live…** opens a picker over any user's worlds, by agent and session (`GET admin/places?user=`,
+private sessions marked), with the live one marked and not pickable. Switching moves every client, the
+headset included, so the dialog first says who is connected and where they are now ("Moves with it: daniel
+(Quest browser, in XR), now in space-2"). `POST admin/live {scope, session, world}` makes the switch that
+`session` and `open` make (`_switch_to` with the session), as the operator, and answers `unchanged` for the
+world already live. The embedded page follows on its own, as every client does. Measured in the sandbox:
+space-2 to Japanese House (another agent's session), the frame and the status pills followed within a second.
+

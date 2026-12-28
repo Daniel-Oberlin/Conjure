@@ -185,7 +185,8 @@ def test_world_writes_are_forwarded_by_name_and_bounded(tmp_path):
         app.state.proxy = httpx.AsyncClient(transport=httpx.MockTransport(upstream))
         assert c.post("/api/world/admin/assets/a.glb/update", json={}).status_code == 401
         for ok in ("admin/assets/a.glb/update", "admin/assets/a.glb/delete", "admin/gc", "admin/gc/sweep",
-                   "admin/polypizza/import", "admin/assets/import?filename=x.png&owner=bob"):
+                   "admin/polypizza/import", "admin/assets/import?filename=x.png&owner=bob",
+                   "admin/assets/a.glb/retarget", "admin/retargets/remove", "admin/live"):
             assert c.post(f"/api/world/{ok}", json={}, headers=auth).status_code == 200, ok
         n = len(seen)
         for bad in ("admin/delete", "admin/tree", "update_asset", "admin/assets/a.glb", "admin/assets/a.glb/update/x",
@@ -198,6 +199,8 @@ def test_world_writes_are_forwarded_by_name_and_bounded(tmp_path):
         assert r.status_code == 200 and seen[-1][2] == 2 << 20, "an import carries a whole file"
         assert c.get("/api/world/admin/polypizza?q=cow", headers=auth).status_code == 200
         assert c.get("/api/world/admin/polypizza/file?cid=x", headers=auth).status_code == 200
+        for ok in ("admin/retargets", "admin/places?user=daniel"):
+            assert c.get(f"/api/world/{ok}", headers=auth).status_code == 200, ok
 
 
 def test_jobs_run_the_real_command_and_a_writing_job_needs_a_snapshot(tmp_path, monkeypatch):

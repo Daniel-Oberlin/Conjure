@@ -6568,3 +6568,70 @@ def test_admin_polypizza_lists_previews_and_imports_without_placing(srv, client,
     assert r["imported"] == 1 and "Beagle" not in [m["title"] for m in r["rows"]]
     again = client.post("/admin/polypizza/import", json={"cid": cid, "owner": "alice"}).json()
     assert again["existing"] and again["owner"] == "bob/agents/outdoor"
+
+
+def test_admin_retarget_makes_one_clip_once_for_the_figures_owner(srv, client, monkeypatch):
+    import conjure.retarget as rt
+    calls = []
+
+    def fake(clip_bytes, fig_bytes, report=None):
+        calls.append(1)
+        return rt.Retargeted(b"glTF-rewritten" + bytes(len(calls)), bones=21, times=10, dropped=3,
+                             notes=["the skirt does not move"])
+    monkeypatch.setattr(rt, "retarget_clip", fake)
+    srv.library.upsert("fig.glb", kind="model", scope="bob/agents/outdoor", label="Fig", attributes={"rig_sig": "s1"})
+    srv.library.upsert("c.glb", kind="animation", scope="daniel/agents/builder", label="1_idle",
+                       filename="c.glb", attributes={"rig_sig": "s2", "duration_s": 5})
+    srv.library.upsert("v.mp3", kind="audio", label="voice")
+    srv.library.add_relation("c.glb", "v.mp3", "voiced_by")
+    _blob(srv, "fig.glb"); _blob(srv, "c.glb")
+    r = client.post("/admin/assets/fig.glb/retarget", json={"clip": "c.glb"}).json()
+    assert r["ok"] and not r["existing"] and r["notes"] == ["the skirt does not move"] and r["voice"] == "v.mp3"
+    made = srv.library.get(r["id"])
+    assert made["scope"] == "bob/agents/outdoor", "the retarget belongs with the figure that plays it"
+    assert json.loads(made["attributes"])["retargeted_from"] == "c.glb"
+    again = client.post("/admin/assets/fig.glb/retarget", json={"clip": "c.glb"}).json()
+    assert again["existing"] and again["id"] == r["id"] and len(calls) == 1, "made once, then looked up"
+    srv.library.upsert("same.glb", kind="animation", label="x", attributes={"rig_sig": "s1"})
+    assert client.post("/admin/assets/fig.glb/retarget", json={"clip": "same.glb"}).json()["ok"] is False
+    srv.library.upsert("tamaki.glb", kind="model", label="Tamaki", attributes={})
+    r = client.post("/admin/assets/tamaki.glb/retarget", json={"clip": "c.glb"}).json()
+    assert r["ok"] is False and "humanoid map" in r["error"]
+
+
+def test_admin_stale_retargets_are_listed_then_removed_behind_a_snapshot(srv, client):
+    from conjure.retarget import RETARGET_REV
+    srv.library.upsert("src.glb", kind="animation", label="1_idle", attributes={"rig_sig": "s2"})
+    srv.library.upsert("old.glb", kind="animation", label="1_idle (s1)",
+                       attributes={"rig_sig": "s1", "retargeted_from": "src.glb", "retarget_rev": 2})
+    srv.library.upsert("nosig.glb", kind="animation", label="1_idle ()",
+                       attributes={"rig_sig": "", "retargeted_from": "src.glb", "retarget_rev": RETARGET_REV})
+    srv.library.upsert("ok.glb", kind="animation", label="1_idle (s3)",
+                       attributes={"rig_sig": "s3", "retargeted_from": "src.glb", "retarget_rev": RETARGET_REV})
+    r = client.get("/admin/retargets").json()
+    assert r["total"] == 3 and {x["id"] for x in r["stale"]} == {"old.glb", "nosig.glb"}
+    assert "older converter" in next(x["why"] for x in r["stale"] if x["id"] == "old.glb")
+    assert "older converter" in client.get("/admin/assets/old.glb").json()["stale_retarget"]
+    assert client.get("/admin/assets/ok.glb").json()["stale_retarget"] is None
+    gone = client.post("/admin/retargets/remove").json()
+    assert gone["removed"] == 2 and gone["snapshot"]
+    assert srv.library.get("old.glb") is None and srv.library.get("ok.glb") and srv.library.get("src.glb")
+
+
+def test_admin_places_lists_a_users_worlds_and_live_switches_to_one(srv, client):
+    scope = "alice/agents/builder"
+    _seed_worlds(srv, scope, "w1", "w2")
+    r = client.get("/admin/places", params={"user": "alice"}).json()
+    (agent,) = r["agents"]
+    assert agent["scope"] == scope
+    names = [w["name"] for sn in agent["sessions"] for w in sn["worlds"]]
+    assert {"w1", "w2"} <= set(names)
+    sid = agent["sessions"][0]["id"]
+    wid = next(w["id"] for sn in agent["sessions"] for w in sn["worlds"] if w["name"] == "w2")
+    live = client.post("/admin/live", json={"scope": scope, "session": sid, "world": wid}).json()
+    assert live["ok"] and live["live"]["scope"] == scope and live["live"]["world_id"] == wid
+    again = client.post("/admin/live", json={"scope": scope, "session": sid, "world": wid}).json()
+    assert again["unchanged"]
+    assert client.post("/admin/live", json={"scope": scope, "session": "nope", "world": wid}).json()["ok"] is False
+    assert client.post("/admin/live", json={"scope": "alice", "session": sid, "world": wid}).json()["ok"] is False
+    assert client.get("/admin/places", params={"user": "../x"}).json()["ok"] is False

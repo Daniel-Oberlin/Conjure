@@ -312,6 +312,7 @@ async function select(id, { push = true } = {}) {
     </div>
     <div id="as-act"></div>
     <div class="as-dsub"><span class="tag">${esc(a.kind)}</span>${badges({ ...a, attrs: at, voiced: d.links.some((l) => l.type === "voiced_by" && l.direction === "out") })}<span class="mono sub">${esc(a.id)}</span></div>
+    ${d.stale_retarget ? `<div class="as-note">A stale retarget: ${esc(d.stale_retarget)}. The room never plays it (it makes a fresh one), and the clip picker leaves it out. ⚙ tools removes every stale retarget at once.</div>` : ""}
     ${d.real_person ? `<div class="as-note bad">A real person. Their consent covers private use only — never publish this asset or a world holding it.</div>` : ""}
     <div class="as-fslabel" id="as-fslabel"></div>
     <div class="as-preview" id="as-preview"></div>
@@ -504,7 +505,7 @@ function figTime(el, t, dur) {
   if (sc && document.activeElement !== sc) { sc.max = dur || 1; sc.value = t; }
   if (tm) tm.textContent = `${fmtT(t)} / ${fmtT(dur)}`;
 }
-async function figureBar(d, el, v, all = false) {
+async function figureBar(d, el, v, all = false, pick = null, pickNotes = null) {
   const seq = detailSeq, bar = $(".as-figbar", el);
   let list;
   try { list = await get(W(`admin/assets/${encodeURIComponent(d.asset.id)}/clips${all ? "?all=true" : ""}`)); }
@@ -518,8 +519,8 @@ async function figureBar(d, el, v, all = false) {
   if (!total && !hiddenN) { bar.innerHTML = ""; return; }
   const byId = new Map();
   const opt = (c) => { byId.set(c.id, c); const bits = [c.source, c.duration_s != null ? fmtSec(c.duration_s) : "", c.voice ? "voice" : "", c.hidden ? `hidden: ${c.hidden}` : ""].filter(Boolean).join(" · ");
-    return `<option value="id:${esc(c.id)}">${esc(c.label)}${bits ? " — " + esc(bits) : ""}</option>`; };
-  const why = Object.entries(list.hidden || {}).map(([k, n]) => `${n} ${{ prop: "want a prop", still: "barely move", short: "too short", duplicate: "repeats", no_file: "have no file" }[k] || k}`).join(", ");
+    return `<option value="${c.retargetable ? "rt" : "id"}:${esc(c.id)}">${esc(c.label)}${bits ? " — " + esc(bits) : ""}</option>`; };
+  const why = Object.entries(list.hidden || {}).map(([k, n]) => `${n} ${{ prop: "want a prop", still: "barely move", short: "too short", duplicate: "repeats", stale: "are stale retargets", no_file: "have no file" }[k] || k}`).join(", ");
   bar.innerHTML = `
     <div class="as-clipbar">
       <select data-f="clip" title="play a clip on this model">
@@ -532,7 +533,7 @@ async function figureBar(d, el, v, all = false) {
       <span class="mono sub" data-f="time">0.00 / 0.00</span>
       <select data-f="speed" title="speed"><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option></select>
     </div>
-    <div class="sub as-figwhy"><span data-f="info"></span>${hiddenN ? ` ${esc(why)} — not offered. <a href="#" data-f="all">${all ? "hide them" : "show them"}</a>` : ""}</div>`;
+    <div class="sub as-figwhy"><span data-f="info"></span>${hiddenN ? ` ${esc(why)} — not offered. <a href="#" data-f="all">${all ? "hide them" : "show them"}</a>` : ""}${list.retarget_blocked ? ` <span title="why no clip from another rig is offered">· no retargeting: ${esc(list.retarget_blocked)}</span>` : ""}</div>`;
   const f = (n) => bar.querySelector(`[data-f="${n}"]`), info = f("info");
   let voice = null;
   const playBtn = () => { f("play").textContent = v.player?.playing ? "❚❚" : "▶"; f("play").disabled = !v.player?.mixer; };
@@ -540,6 +541,21 @@ async function figureBar(d, el, v, all = false) {
     const val = e.target.value;
     voice?.pause(); voice = null;
     if (!val) { v.stopClip(); figTime(el, 0, 0); info.textContent = ""; playBtn(); return; }
+    if (val.startsWith("rt:")) {                 // another rig's clip: nothing plays until it is retargeted
+      const c = byId.get(val.slice(3));
+      v.stopClip(); figTime(el, 0, 0); playBtn();
+      info.innerHTML = `Made for another rig (${esc(c.from_sig)}). <button class="small primary" data-f="retarget">retarget it for this figure</button>
+        <span class="sub">writes a new clip to the catalog, for ${esc(d.asset.scope)}; seconds of work</span>`;
+      f("retarget").onclick = async (ev) => {
+        ev.target.disabled = true; ev.target.textContent = "retargeting…";
+        try {
+          const r = await post(W(`admin/assets/${encodeURIComponent(d.asset.id)}/retarget`), { clip: c.id });
+          if (seq !== detailSeq) return;
+          figureBar(d, el, v, all, r.id, { notes: r.notes || [], existing: r.existing });   // now in "retargeted for it"
+        } catch (err) { info.innerHTML = `<span class="err">${esc(err.message)}</span>`; }
+      };
+      return;
+    }
     const c = val.startsWith("own:") ? null : byId.get(val.slice(3));
     if (c?.voice) { voice = new Audio(bytesURL(c.voice)); voice.preload = "auto"; }
     info.textContent = "loading the clip…";
@@ -548,7 +564,8 @@ async function figureBar(d, el, v, all = false) {
       if (!r || seq !== detailSeq) return;
       const w = r.why;
       info.textContent = `bound ${r.clip.tracks.length} of ${r.of} tracks` + (w.missing ? ` · ${w.missing} name bones it lacks` : "")
-        + (w.rebased ? ` · ${w.rebased} moving position track${w.rebased === 1 ? "" : "s"} re-based` : "") + (c?.voice ? " · with its voice" : "") + ".";
+        + (w.rebased ? ` · ${w.rebased} moving position track${w.rebased === 1 ? "" : "s"} re-based` : "") + (c?.voice ? " · with its voice" : "") + "."
+        + (pickNotes && c?.id === pick ? ` ${pickNotes.existing ? "Already retargeted for this rig." : "Retargeted for this rig."}${pickNotes.notes.length ? " " + pickNotes.notes.join(" ") : ""}` : "");
     } catch (err) { info.innerHTML = `<span class="err">${esc(err.message || err)}</span>`; }
     playBtn();
   });
@@ -556,8 +573,9 @@ async function figureBar(d, el, v, all = false) {
   f("scrub").addEventListener("input", (e) => v.player?.seek(+e.target.value));
   f("speed").addEventListener("change", (e) => v.player?.setSpeed(+e.target.value));
   f("all")?.addEventListener("click", (e) => { e.preventDefault(); v.stopClip(); figureBar(d, el, v, !all); });
-  // A figure that brings its own clip shows it, as before.
-  if (own.length && !all) { f("clip").value = "own:0"; f("clip").dispatchEvent(new Event("change")); }
+  // A clip just retargeted plays at once; otherwise a figure that brings its own clip shows it, as before.
+  if (pick && byId.has(pick)) { f("clip").value = "id:" + pick; f("clip").dispatchEvent(new Event("change")); }
+  else if (own.length && !all) { f("clip").value = "own:0"; f("clip").dispatchEvent(new Event("change")); }
 }
 
 // A splat avatar: the Gaussians themselves, at rest, on a turntable. The headset's reduced builds are a
@@ -769,6 +787,12 @@ async function toolsPanel() {
       Reports first; deleting takes a catalog snapshot first.</div>
     <div class="as-frow"><button class="small" data-gc>find them</button><span class="sub" data-gcmsg></span></div>
     <div data-gcout></div>
+    <div class="as-lhead">Stale retargets</div>
+    <div class="sub">Retargeted clips the room never reuses: made by an older converter, with no rig signature, or
+      whose source is gone. Removing them takes a catalog snapshot first; their sources are untouched, and a figure
+      that plays one again gets a fresh retarget.</div>
+    <div class="as-frow"><button class="small" data-rt>find them</button><span class="sub" data-rtmsg></span></div>
+    <div data-rtout></div>
     <div class="as-lhead">Jobs</div>
     <div class="sub">Each opens a terminal tab running the real command. One that writes the catalog takes a snapshot first.</div>
     <div data-jobs class="sub">loading…</div></div>`);
@@ -792,6 +816,28 @@ async function toolsPanel() {
         } catch (err) { gcMsg.innerHTML = `<span class="err">${esc(err.message)}</span>`; }
       };
     } catch (err) { gcMsg.innerHTML = `<span class="err">${esc(err.message)}</span>`; }
+  };
+  const rtOut = $("[data-rtout]", el), rtMsg = $("[data-rtmsg]", el);
+  $("[data-rt]", el).onclick = async () => {
+    rtMsg.textContent = "looking…"; rtOut.innerHTML = "";
+    try {
+      const r = await get(W("admin/retargets"));
+      rtMsg.textContent = "";
+      if (!r.stale.length) { rtOut.innerHTML = `<div class="sub">None: all ${r.total} retargeted clips are current.</div>`; return; }
+      const by = {}; r.stale.forEach((x) => (by[x.why] ||= []).push(x));
+      rtOut.innerHTML = `<div>${r.stale.length} of ${r.total} retargeted clips are stale.</div>
+        <div class="as-gclist sub">${Object.entries(by).map(([why, xs]) => `<div><b>${xs.length}</b> ${esc(why)}</div>${xs.slice(0, 12).map((x) =>
+          `<div class="mono">· <a href="#assets/${esc(x.id)}" data-asset="${esc(x.id)}">${esc(x.label || x.id)}</a></div>`).join("")}${xs.length > 12 ? `<div class="mono">· … ${xs.length - 12} more</div>` : ""}`).join("")}</div>
+        <div class="as-frow"><button class="small danger" data-rtgo>remove them</button></div>`;
+      $("[data-rtgo]", rtOut).onclick = async (e) => {
+        e.target.disabled = true; rtMsg.textContent = "removing…";
+        try {
+          const x = await post(W("admin/retargets/remove"));
+          rtMsg.textContent = ""; rtOut.innerHTML = `<div>Removed ${x.removed}.${x.snapshot ? ` <span class="mono sub">snapshot: ${esc(x.snapshot)}</span>` : ""}</div>`;
+          load(false);
+        } catch (err) { rtMsg.innerHTML = `<span class="err">${esc(err.message)}</span>`; }
+      };
+    } catch (err) { rtMsg.innerHTML = `<span class="err">${esc(err.message)}</span>`; }
   };
   const jobsEl = $("[data-jobs]", el);
   let j;

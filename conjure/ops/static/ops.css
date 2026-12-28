@@ -352,4 +352,10 @@ a.button { display: inline-block; border: 1px solid var(--line); border-radius: 
 a.button.small { padding: 0 6px; font-size: 12px; line-height: 20px; }
 .world-msg { padding: 24px; color: var(--dim); }
 #world-frame { flex: 1; width: 100%; border: 0; background: #000; }
+.live-list { max-height: 50vh; overflow: auto; border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; margin: 8px 0; }
+.live-agent { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; margin-top: 6px; }
+.live-sess { margin: 6px 0 2px; font-weight: 600; }
+.live-world { display: flex; align-items: center; gap: 6px; padding: 2px 0 2px 14px; color: var(--text); }
+.live-world input { width: auto; }
+.live-who { color: var(--dim); }
 

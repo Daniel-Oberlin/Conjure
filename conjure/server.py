@@ -3635,6 +3635,8 @@ async def admin_asset(asset_id: str) -> dict:
             "aliases": library.aliases_of(asset_id), "rejects": library.rejects_of(asset_id), "links": links,
             "replaced": [{"id": r["id"], "label": r.get("label")} for r in library.superseded(asset_id)],
             "file": file, "real_person": _is_real_person(rec),
+            "stale_retarget": next((r["why"] for r in _stale_retargets() if r["id"] == asset_id), None)
+            if attrs.get("retargeted_from") else None,
             "used": await asyncio.to_thread(namespace.asset_uses, asset_id)}
 
 
@@ -3655,8 +3657,119 @@ async def admin_asset_clips(asset_id: str, all: bool = False) -> dict:
     if rec.get("kind") != "model":
         return {"ok": False, "error": "only a model plays clips"}
     from .clip_choice import rank
-    data = await asyncio.to_thread(library.clips_for_model, asset_id)
-    return {"ok": True, **rank(data, ASSET_CACHE, all=all)}
+    from .retarget import RETARGET_REV
+    data = await asyncio.to_thread(lambda: library.clips_for_model(asset_id, others=True))
+    out = rank(data, ASSET_CACHE, all=all, retarget_rev=RETARGET_REV)
+    # Why there is no "can be retargeted" group, when there is none for a reason.
+    if not data.get("rig_sig"):
+        out["retarget_blocked"] = "this figure has no humanoid map, so there is nothing to retarget a clip onto"
+    elif not (ASSET_CACHE / asset_id).is_file():
+        out["retarget_blocked"] = "this figure's file is not in the asset store"
+    return {"ok": True, **out}
+
+
+class AdminRetargetRequest(BaseModel):
+    clip: str
+
+
+def _current_retarget(src_id: str, sig: str) -> Optional[dict]:
+    """The live retarget of clip `src_id` for signature `sig` made by the current converter, any owner."""
+    from .retarget import RETARGET_REV
+    with library._lock:
+        row = library._db.execute(
+            "SELECT id FROM assets WHERE kind = 'animation' AND superseded_by IS NULL "
+            "AND json_extract(attributes, '$.retargeted_from') = ? AND json_extract(attributes, '$.rig_sig') = ? "
+            "AND json_extract(attributes, '$.retarget_rev') = ?", (src_id, sig, RETARGET_REV)).fetchone()
+    rec = library.get(row[0]) if row else None
+    return rec if rec and (ASSET_CACHE / rec["id"]).is_file() else None
+
+
+@app.post("/admin/assets/{asset_id}/retarget")
+async def admin_asset_retarget(asset_id: str, req: AdminRetargetRequest) -> dict:
+    """Retarget clip `req.clip` for this model's rig, as the room does on a cross-rig play (`_make_retarget`),
+    and catalog it for the model's owner. An explicit action: it writes the catalog (a new clip row), and
+    takes seconds (about 9 s for a 40 s clip). Already made for this rig by the current converter, that row
+    is returned and nothing runs."""
+    fig = _asset_or_404(asset_id)
+    if fig.get("kind") != "model":
+        return {"ok": False, "error": "only a model takes a retargeted clip"}
+    sig = (json.loads(fig.get("attributes") or "{}")).get("rig_sig") or ""
+    if not sig:
+        return {"ok": False, "error": f"{fig.get('label')!r} has no humanoid map, so there is nothing to "
+                                      "retarget a clip onto"}
+    rec = _asset_or_404(req.clip)
+    attrs = json.loads(rec.get("attributes") or "{}")
+    if rec.get("kind") != "animation":
+        return {"ok": False, "error": f"{req.clip!r} is not a clip"}
+    clip_sig = attrs.get("rig_sig") or ""
+    if not clip_sig:
+        return {"ok": False, "error": f"{rec.get('label')!r} has no humanoid map either, so it cannot be mapped"}
+    if clip_sig == sig:
+        return {"ok": False, "error": f"{rec.get('label')!r} is already on this rig ({sig}): it plays as it is"}
+    made = _current_retarget(rec["id"], sig)
+    notes = attrs.get("retarget_notes") or []
+    if made is None:
+        t0 = time.time()
+        made, notes, err = await asyncio.to_thread(_make_retarget, rec, attrs, asset_id, sig, fig.get("scope"))
+        if made is None:
+            return {"ok": False, "error": f"{rec.get('label')!r} (rigged {clip_sig}) for {fig.get('label')!r} "
+                                          f"({sig}): {err.split('. Pass force')[0]}"}
+        _slog("figure", f"retarget {rec['id']} -> {sig} for the Assets tab in {time.time() - t0:.1f}s")
+        existing = False
+    else:
+        notes = json.loads(made.get("attributes") or "{}").get("retarget_notes") or []
+        existing = True
+    voice = [v for v in library.related(made["id"], "voiced_by") if v.get("kind") == "audio"]
+    return {"ok": True, "id": made["id"], "label": made.get("label"), "notes": notes, "existing": existing,
+            "voice": voice[0]["id"] if voice else None}
+
+
+def _stale_retargets() -> list[dict]:
+    """Every retargeted clip the room will never reuse, with why: made by an older converter (its lookup asks
+    for the current revision), with no rig signature (it matches no figure), or whose source is gone."""
+    from .retarget import RETARGET_REV
+    with library._lock:
+        rows = library._db.execute(
+            "SELECT id, label, attributes FROM assets WHERE kind = 'animation' AND superseded_by IS NULL "
+            "AND json_extract(attributes, '$.retargeted_from') IS NOT NULL").fetchall()
+    out = []
+    for rid, label, raw in rows:
+        a = json.loads(raw or "{}")
+        rev = a.get("retarget_rev")
+        why = ("made by an older converter" + (f" (revision {rev}, now {RETARGET_REV})" if rev is not None
+                                               else " (before revisions were recorded)")
+               if rev != RETARGET_REV else
+               "no rig signature: it matches no figure" if not a.get("rig_sig") else
+               "its source clip is gone" if library.get(a["retargeted_from"]) is None else "")
+        if why:
+            src = library.get(a["retargeted_from"]) or {}
+            out.append({"id": rid, "label": label, "why": why, "rig_sig": a.get("rig_sig") or "",
+                        "rev": rev, "source": a["retargeted_from"], "source_label": src.get("label")})
+    return sorted(out, key=lambda r: (r["why"], r["label"] or ""))
+
+
+@app.get("/admin/retargets")
+async def admin_retargets() -> dict:
+    """The stale retargeted clips (`_stale_retargets`), and how many are current."""
+    stale = await asyncio.to_thread(_stale_retargets)
+    with library._lock:
+        total = library._db.execute(
+            "SELECT count(*) FROM assets WHERE kind = 'animation' AND superseded_by IS NULL "
+            "AND json_extract(attributes, '$.retargeted_from') IS NOT NULL").fetchone()[0]
+    return {"ok": True, "total": total, "stale": stale}
+
+
+@app.post("/admin/retargets/remove")
+async def admin_retargets_remove() -> dict:
+    """Delete every stale retarget, behind a snapshot. Re-computed here rather than taken from the caller,
+    so a retarget made since the listing cannot be caught in it. Files stay for `gc`; the source clips and
+    their voices are untouched; a figure that plays one again gets a fresh retarget."""
+    stale = await asyncio.to_thread(_stale_retargets)
+    if not stale:
+        return {"ok": True, "removed": 0, "snapshot": None}
+    snap = await asyncio.to_thread(_snapshot, "stale-retargets")
+    removed = sum(1 for r in stale if library.delete(r["id"])[0])
+    return {"ok": True, "removed": removed, "snapshot": snap}
 
 
 def _make_thumb(src, dst, width: int) -> None:
@@ -3868,6 +3981,61 @@ async def admin_gc_sweep() -> dict:
         return found
     snap = await asyncio.to_thread(_snapshot, "gc") if found.get("rows") else None
     return {**await asyncio.to_thread(namespace.sweep), "snapshot": snap}
+
+
+# ---- making a world live, from the ops World tab (docs/specs/ops.md §8) --------------------------------
+
+@app.get("/admin/places")
+async def admin_places(user: str) -> dict:
+    """Every world a user has, by agent and session, with which one is live: what the World tab's "make live"
+    picker lists. The operator's view, so private sessions are listed too (and marked)."""
+    if not _SCOPE_RE.match(user) or "/" in user:
+        return {"ok": False, "error": f"{user!r} is not a user"}
+    agents_out = []
+    for agent in namespace.agents(user):
+        scope = scope_for(user, agent)
+        sess = []
+        for sid in sessions.list(scope):
+            meta = namespace.session_meta(scope, sid)
+            try:
+                ws = _session_worlds(scope, sid).entries()
+            except (OSError, ValueError):
+                ws = []
+            live_s = scope == active_scope and sid == active_sid
+            sess.append({"id": sid, "title": meta.get("title") or sid, "public": meta.get("public", True),
+                         "live": live_s, "worlds": [{**w, "live": live_s and w["id"] == active_world} for w in ws]})
+        if sess:
+            agents_out.append({"agent": agent, "scope": scope, "sessions": sess})
+    return {"ok": True, "user": user, "agents": agents_out, "live": _live_state()}
+
+
+class AdminLiveRequest(BaseModel):
+    scope: str
+    session: str
+    world: str            # an id (or a name, within that session)
+
+
+@app.post("/admin/live")
+async def admin_live(req: AdminLiveRequest) -> dict:
+    """Make a world live, from any user's session: the switch `session` and `open` make, as the operator.
+    Every client moves with it, the headset included; the page that asks says so before it asks."""
+    if not _SCOPE_RE.match(req.scope) or "/agents/" not in req.scope:
+        return {"ok": False, "error": f"{req.scope!r} is not an agent scope (user/agents/name)"}
+    if req.session not in sessions.list(req.scope):
+        return {"ok": False, "error": f"no session {req.session!r} in {req.scope}"}
+    wdir = _session_worlds(req.scope, req.session)
+    wid = wdir.resolve(req.world)
+    if not wid:
+        return {"ok": False, "error": f"no world {req.world!r} in that session"}
+    if req.scope == active_scope and req.session == active_sid and wid == active_world:
+        return {"ok": True, "unchanged": True, "live": _live_state()}
+    try:
+        r = await _switch_to(req.scope, wid, sid=req.session)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    if r.get("ok") is False:
+        return r
+    return {"ok": True, "live": _live_state()}
 
 
 # ---- adding, from the browser (§7.6) ------------------------------------------------------------------
@@ -6485,6 +6653,45 @@ def _clip_by_figure(text: str) -> list[dict]:
     return []
 
 
+def _make_retarget(rec: dict, clip_attrs: dict, figure_model_id: str, sig: str,
+                   scope: str | None = None) -> tuple[dict | None, list[str], str]:
+    """Rewrite clip `rec` onto the rig of `figure_model_id` (signature `sig`) and catalog the result:
+    `(row, notes, "")`, or `(None, [], why)` where `why` finishes "… and <why>". The one implementation, shared
+    by the room (`/figure/clip`, tier 2) and the Assets tab (`/admin/assets/<id>/retarget`). The row gets the
+    target's signature, `retargeted_from`, the converter's revision and caveats, and the source's voice.
+    `scope` names the owner; omitted, the caller's (the room's agent)."""
+    clip_path, fig_path = ASSET_CACHE / rec["id"], ASSET_CACHE / figure_model_id
+    if not (clip_path.exists() and fig_path.exists()):
+        return None, [], "the bytes to retarget from are not cached"
+    why: list[str] = []
+    try:
+        from .retarget import RETARGET_REV, retarget_clip
+        done = retarget_clip(clip_path.read_bytes(), fig_path.read_bytes(), why.append)
+    except Exception as exc:                # noqa: BLE001 — a failed retarget must not 500
+        _slog("figure", f"retarget {rec['id']} -> {sig} failed: {exc}")
+        done = None
+        why.append(str(exc))
+    if done is None:
+        return None, [], (f"it cannot be retargeted: {'; '.join(why) or 'no reason given'}. Pass force to "
+                          f"bind it by name anyway and see the wreck.")
+    new_id = register_asset(done.data, kind="animation", ext=".glb",
+                            label=f"{rec.get('label') or rec['id']} ({sig})", scope=scope,
+                            attributes={**clip_attrs, "rig_sig": sig, "rig_sig_rev": RIG_SIG_REV,
+                                        "retargeted_from": rec["id"], "clip_bones": done.bones,
+                                        "clip_dropped": done.dropped,
+                                        "retarget_slid": done.slid,
+                                        "retarget_rev": RETARGET_REV,
+                                        "retarget_notes": done.notes})
+    library.add_relation(new_id, rec["id"], "retargeted_from")
+    # THE VOICE COMES WITH IT. A rewritten clip is the same performance on another body, and the voice was
+    # recorded against the performance rather than against the skeleton — so dropping it here would make
+    # every retargeted clip silent, which is half of what these clips are. Found on device: the first
+    # cross-rig play came back `voiced: null` on a clip that is voiced.
+    for v in library.related(rec["id"], "voiced_by"):
+        library.add_relation(new_id, v["id"], "voiced_by")
+    return library.get(new_id) or rec, done.notes, ""
+
+
 @app.post("/figure/clip")
 async def figure_clip(req: FigureClipRequest) -> dict:
     """Play a captured animation on a figure, or stop the one that is playing.
@@ -6586,40 +6793,11 @@ async def figure_clip(req: FigureClipRequest) -> dict:
             # skirt that does not move and the torso that lags.
             retarget_notes = clip_attrs.get("retarget_notes") or []
     if mismatch and not req.force:
-        clip_path, fig_path = ASSET_CACHE / rec["id"], ASSET_CACHE / _entity_model_id(ent)
-        if not (clip_path.exists() and fig_path.exists()):
-            return {"ok": False, "error": f"{rec.get('label')!r} is rigged {clip_sig} and {req.id!r} "
-                                          f"is {sig}, and the bytes to retarget from are not cached"}
-        why: list[str] = []
-        try:
-            from .retarget import RETARGET_REV, retarget_clip
-            done = retarget_clip(clip_path.read_bytes(), fig_path.read_bytes(), why.append)
-        except Exception as exc:                # noqa: BLE001 — a failed retarget must not 500
-            _slog("figure", f"retarget {rec['id']} -> {sig} failed: {exc}")
-            done = None
-            why.append(str(exc))
-        if done is None:
-            return {"ok": False, "error":
-                    f"{rec.get('label')!r} is rigged {clip_sig} and {req.id!r} is {sig}, and it cannot "
-                    f"be retargeted: {'; '.join(why) or 'no reason given'}. Pass force to bind it by "
-                    f"name anyway and see the wreck."}
-        new_id = register_asset(done.data, kind="animation", ext=".glb",
-                                label=f"{rec.get('label') or rec['id']} ({sig})",
-                                attributes={**clip_attrs, "rig_sig": sig, "rig_sig_rev": RIG_SIG_REV,
-                                            "retargeted_from": rec["id"], "clip_bones": done.bones,
-                                            "clip_dropped": done.dropped,
-                                            "retarget_slid": done.slid,
-                                            "retarget_rev": RETARGET_REV,
-                                            "retarget_notes": done.notes})
-        library.add_relation(new_id, rec["id"], "retargeted_from")
-        # THE VOICE COMES WITH IT. A rewritten clip is the same performance on another body, and the
-        # voice was recorded against the performance rather than against the skeleton — so dropping it
-        # here would make every retargeted clip silent, which is half of what these clips are. Found on
-        # device: the first cross-rig play came back `voiced: null` on a clip that is voiced.
-        for v in library.related(rec["id"], "voiced_by"):
-            library.add_relation(new_id, v["id"], "voiced_by")
-        retarget_notes = done.notes
-        rec = library.get(new_id) or rec
+        made, notes, err = _make_retarget(rec, clip_attrs, _entity_model_id(ent), sig)
+        if made is None:
+            return {"ok": False, "error": f"{rec.get('label')!r} is rigged {clip_sig} and {req.id!r} is {sig}, "
+                                          f"and {err}"}
+        rec, retarget_notes = made, notes
 
     # The voice recorded against this clip, if there is one — 20 of Jane's 21 have one, and the link is
     # many-to-many (one file serves four clips), so it is a relation and not a column. Sent WITH the

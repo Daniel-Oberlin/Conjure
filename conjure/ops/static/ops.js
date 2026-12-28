@@ -275,6 +275,7 @@ function renderWorldBar() {
     <span class="sub">live: <b>${esc(live.world || "?")}</b>${live.space ? ` · space ${esc(live.space)}` : ""}</span>
     <span class="grow"></span>
     <label class="sub" title="stay in the world while another tab is shown"><input type="checkbox" id="w-keep" ${localStorage.getItem(W_KEEP) === "1" ? "checked" : ""}> keep connected</label>
+    <button class="small" id="w-live" title="make another world the live one — every client moves to it">make live…</button>
     <button class="small" id="w-reload" title="reload the world page">↻</button>
     ${url ? `<a class="button small" href="${esc(url)}" target="_blank" rel="noopener" title="open it in its own browser tab">pop out ↗</a>` : ""}`;
   const bar = $("#world-bar");
@@ -283,6 +284,52 @@ function renderWorldBar() {
   $("#w-user").onchange = (e) => { localStorage.setItem(W_USER, e.target.value); loadWorld(true); };
   $("#w-keep").onchange = (e) => localStorage.setItem(W_KEEP, e.target.checked ? "1" : "0");
   $("#w-reload").onclick = () => loadWorld(true);
+  $("#w-live").onclick = () => makeLive(user);
+}
+
+// "Make live" (spec §8.1): pick any of a user's worlds and switch the server to it. Every client moves with it,
+// the headset included, so the dialog says who is connected before anything happens.
+async function makeLive(user) {
+  const users = (S.status || {}).users?.length ? S.status.users : ["daniel"];
+  let picked = user;
+  const d = openDialog(`<div class="dlg-head"><h3>Make a world live</h3><p>There is one live world, and everyone connected is in it.</p></div>
+    <div class="dlg-body">
+      <div class="field"><label>Whose worlds</label><select name="user">${[...new Set([user, ...users])].map((u) => `<option ${u === user ? "selected" : ""}>${esc(u)}</option>`).join("")}</select></div>
+      <div class="live-list" data-list>loading…</div>
+      <div class="live-who" data-who></div>
+    </div>
+    <div class="dlg-foot"><span class="dlg-err err"></span><span class="spacer"></span><button type="button" data-cancel>Cancel</button><button type="submit" class="primary" data-go disabled>Make it live</button></div>`,
+    async (f) => {
+      const v = f.querySelector("input[name=w]:checked")?.value;
+      if (!v) throw new Error("pick a world");
+      const [scope, session, world] = JSON.parse(v);
+      const r = await api("POST", "/api/world/admin/live", { scope, session, world });
+      toast(r.unchanged ? "that world was already live" : `live now: ${r.live.world}`);
+    });
+  const who = () => {
+    const cl = (((S.status || {}).world || {}).clients || []).filter((c) => c.state === "joined");
+    const by = {};
+    cl.forEach((c) => (by[c.user] ||= []).push(c.in_xr ? "in XR" : /OculusBrowser|Quest/.test(c.agent || "") ? "Quest browser" : "browser"));
+    const live = ((S.status || {}).world || {}).state || {};
+    $("[data-who]", d).innerHTML = cl.length
+      ? `<b>Moves with it:</b> ${Object.entries(by).map(([u, ks]) => `${esc(u)} (${ks.map(esc).join(", ")})`).join(" · ")}, now in <b>${esc(live.world || "?")}</b>.`
+      : `Nobody is connected to the live world (${esc(live.world || "?")}).`;
+  };
+  const list = async () => {
+    const el = $("[data-list]", d);
+    el.textContent = "loading…"; $("[data-go]", d).disabled = true;
+    try {
+      const r = await api("GET", `/api/world/admin/places?user=${encodeURIComponent(picked)}`);
+      if (!r.agents.length) { el.innerHTML = `<div class="sub">${esc(picked)} has no worlds.</div>`; return; }
+      el.innerHTML = r.agents.map((a) => `<div class="live-agent">${esc(a.agent)}</div>${a.sessions.map((sn) => `
+        <div class="live-sess"><span>${esc(sn.title)}</span>${sn.public ? "" : ' <span class="tag">private</span>'}${sn.live ? ' <span class="tag ok">live session</span>' : ""}</div>
+        ${sn.worlds.map((w) => `<label class="live-world"><input type="radio" name="w" value='${esc(JSON.stringify([a.scope, sn.id, w.id]))}' ${w.live ? "disabled" : ""}>
+          ${esc(w.name)}${w.live ? ' <span class="tag ok">live</span>' : ""}</label>`).join("") || '<div class="sub live-world">no worlds</div>'}`).join("")}`).join("");
+      el.querySelectorAll("input[name=w]").forEach((i) => i.onchange = () => { $("[data-go]", d).disabled = false; });
+    } catch (err) { el.innerHTML = `<span class="err">${esc(err.message)}</span>`; }
+  };
+  $("select[name=user]", d).onchange = (e) => { picked = e.target.value; list(); };
+  who(); list();
 }
 function loadWorld(force) {
   renderWorldBar();
