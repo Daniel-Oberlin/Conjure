@@ -403,3 +403,36 @@ headset included, so the dialog first says who is connected and where they are n
 world already live. The embedded page follows on its own, as every client does. Measured in the sandbox:
 space-2 to Japanese House (another agent's session), the frame and the status pills followed within a second.
 
+## 9. API keys
+
+The overview's **API keys** card shows the five keys (Anthropic, OpenAI, Google, xAI, Poly Pizza): set or
+not, and the last four characters, so two keys can be told apart without showing either. **manage…** opens
+a dialog to paste a new one, clear one, or **test** one. Code: `conjure/ops/keys.py`, routes in
+`conjure/ops/server.py`, tests in `tests/test_ops_keys.py`.
+
+- **Where they live does not change**: the repo's git-ignored `.env`, never `settings.json` and never
+  `~/.config/conjure` (a git repository, so a key there is one commit from published). Ops is the only
+  writer, and no other server has a route that touches a secret.
+- **Values go in and never come out.** `GET /api/keys` returns name, label, which services read it, set,
+  last four and `shadowed`; the value never reaches the page. `POST /api/keys/<NAME> {value}` saves (or with
+  none clears) that variable's own line: comments, order and every other line stay, a duplicate assignment
+  is dropped, the write is atomic, and the file becomes owner-only (0600; it was 0644 on the dev machine,
+  and the card says so until a save fixes it). Ops' log records the change, never the value.
+- **Test**: `POST /api/keys/<NAME>/test {value?}` makes one read-only call to the key's provider (its model
+  list; Poly Pizza's search), with the typed key or the saved one, and answers accepted, rejected (401/403),
+  rate-limited (429, which still means accepted), or the provider's error with the key cut out of it.
+  Google's key goes in a header, never the URL.
+- **A change reaches a process when it restarts**, so a save lists the running services that read the key
+  (agent and world for the model keys, voice too for xAI, world for Poly Pizza) with a **restart them**
+  button.
+- **`.env` as it is now, for everything ops starts** (`child_overrides`). Ops loads `.env` into its own
+  environment at start and its children inherit it, and `load_dotenv` never overrides an inherited
+  variable. So before this, a key changed in `.env`, by this card or by hand, reached nothing until ops
+  itself restarted: a restarted agent got the value ops read at ITS start. Now each new process gets the file
+  as it is for every variable `.env` supplied at ops' start (keys and settings alike). A variable the shell
+  exported, which `.env` never supplied, still wins as before; the card marks such a key "shell overrides
+  .env", since editing the file cannot change it.
+- **Writes check where they come from**: a request with an `Origin` must be from this page's own host; one
+  without must carry the token as a bearer (a script), not ride the cookie. On top of the token and its
+  same-site cookie, as everywhere in ops.
+

@@ -359,3 +359,13 @@ a.button.small { padding: 0 6px; font-size: 12px; line-height: 20px; }
 .live-world input { width: auto; }
 .live-who { color: var(--dim); }
 
+/* ---- API keys (spec §9) */
+.keys-sum > div { padding: 2px 0; }
+.key-row { border-top: 1px solid var(--line); padding: 10px 0; }
+.key-row:first-child { border-top: 0; }
+.key-head { display: flex; align-items: baseline; gap: 8px; }
+.key-head .right { margin-left: auto; }
+.key-edit { display: flex; gap: 6px; margin-top: 6px; }
+.key-edit input { flex: 1; font-family: var(--mono); }
+.warn { color: var(--warn); }
+

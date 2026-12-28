@@ -76,6 +76,8 @@ def child_env(extra: dict[str, str]) -> dict[str, str]:
     env["FORCE_COLOR"] = "1"
     env["PYTHONUNBUFFERED"] = "1"
     env.pop("CONJURE_OPS_TOKEN", None)
+    from .keys import child_overrides                   # `.env` as it is now, not as ops read it (keys.py)
+    child_overrides(env)
     env.update(extra)
     return env
 

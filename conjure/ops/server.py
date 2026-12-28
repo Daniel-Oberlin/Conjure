@@ -94,6 +94,10 @@ def job_argv(req: JobReq) -> tuple[list[str], bool]:
     raise ValueError(f"no job {req.job!r}")
 
 
+class KeyReq(BaseModel):
+    value: Optional[str] = None           # a key to save or test; None or "" clears it (or tests the saved one)
+
+
 class CliReq(BaseModel):
     user: str = DEFAULT_USER
     shell: bool = False
@@ -467,6 +471,45 @@ def create_app(store: Store | None = None, autostart: bool = True) -> FastAPI:
         except httpx.HTTPError:
             return _err("the world server is down", 502)
         return Response(r.content, status_code=r.status_code, media_type=r.headers.get("content-type"))
+
+    # ---- API keys (§9). Values go in, never out: the page sees set / last four / shadowed.
+    def _same_origin(request: Request) -> bool:
+        """A browser sends Origin on every POST; it must be this page. No Origin means not a browser page
+        (curl, a script), which must then hold the token as a bearer rather than ride the cookie."""
+        origin = request.headers.get("origin")
+        if origin is None:
+            return (request.headers.get("authorization") or "").startswith("Bearer ")
+        host = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
+        return origin.split("://", 1)[-1] == host
+
+    def _users_of(name: str) -> list[dict]:
+        from .keys import KEYS
+        svcs = set(KEYS[name][1])
+        return [p.summary() for p in sup.procs.values() if p.running and p.service in svcs]
+
+    @app.get("/api/keys")
+    async def keys_list():
+        from . import keys as K
+        return {"ok": True, "keys": K.status(), "file": ".env", "mode": K.env_mode()}
+
+    @app.post("/api/keys/{name}")
+    async def keys_set(name: str, req: KeyReq, request: Request):
+        from . import keys as K
+        if not _same_origin(request):
+            return _err("refused: not from this page", 403)
+        try:
+            K.write_key(name, (req.value or "").strip() or None)
+        except ValueError as e:
+            return _err(str(e))
+        print(f"[ops] {name} {'changed' if req.value else 'cleared'} in .env", flush=True)
+        return {"ok": True, "keys": K.status(), "mode": K.env_mode(), "restart": _users_of(name)}
+
+    @app.post("/api/keys/{name}/test")
+    async def keys_test(name: str, req: KeyReq, request: Request):
+        from . import keys as K
+        if not _same_origin(request):
+            return _err("refused: not from this page", 403)
+        return {"ok": True, **{"result": await K.test_key(name, (req.value or "").strip() or None)}}
 
     # ---- catalog jobs, in a terminal (§7.6)
     @app.get("/api/jobs")

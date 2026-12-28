@@ -96,7 +96,8 @@ def load_settings(config_dir: Path) -> dict:
 # it exists purely so the keys are discoverable and a user can fill one in.
 DEFAULT_SETTINGS: dict = {
     "preferences": {},       # runtime knobs set by the shell's `set --save` (§ runtime settings). NOT
-                             #   secrets — those stay in .env, which is never machine-written.
+                             #   secrets — those stay in .env, whose only writer is the ops Keys card
+                             #   (conjure/ops/keys.py: one key's line at a time, owner-only).
     "data_dir": None,        # override the precious data root (sessions/worlds/assets/library.db)
     "cache_dir": None,       # override the disposable cache root
     "agents_path": None,     # list of dirs; user-first search path for agent definitions
@@ -597,7 +598,8 @@ def seed_preferences(config_dir: Path | None = None) -> None:
 def save_preference(key: str, value, config_dir: Path | None = None) -> Path:
     """Persist one preference to `settings.json`, in its own `preferences` block.
 
-    Never `.env`: nothing writes that file today (`load_env` is the whole relationship), it is
+    Never `.env`: its one writer is the ops Keys card (`conjure/ops/keys.py`), which edits only an API key's
+    own line and nothing else — preferences never go there. It is
     line-oriented text whose comments and ordering a machine editor would flatten, every value in it is
     an untyped string, and it holds every API key — so pointing a writer at it puts credentials in the
     blast radius of a bad save. JSON has the types, has a writer, and has no secrets in it."""

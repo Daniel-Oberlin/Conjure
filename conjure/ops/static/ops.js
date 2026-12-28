@@ -195,6 +195,15 @@ function renderOverview() {
       </div></div>`);
   }
 
+  // keys (§9): set or not, last four; values never reach the page
+  if (KEYSTAT) {
+    cards.push(`<div class="card"><h3>API keys<span class="right"><button class="small" data-keys>manage…</button></span></h3><div class="keys-sum">
+      ${KEYSTAT.keys.map((k) => `<div><span class="dot ${k.set ? (k.shadowed ? "warn" : "ok") : ""}"></span> ${esc(k.label)}
+        <span class="mono sub">${k.set ? "…" + esc(k.last4.replace(/^…/, "")) : "not set"}${k.shadowed ? " · shell overrides .env" : ""}</span></div>`).join("")}
+      ${KEYSTAT.mode && KEYSTAT.mode !== "0o600" ? `<div class="sub warn">.env is readable by other accounts (${esc(KEYSTAT.mode)}); saving a key makes it owner-only.</div>` : ""}
+      </div></div>`);
+  }
+
   // processes
   const pr = S.procs.map((p) => `<tr><td><span class="dot ${p.running ? "ok" : p.exit_code ? "bad" : ""}"></span> <a href="#" data-tab="${esc(p.id)}" style="color:inherit">${esc(p.title)}</a></td><td class="mono">${p.running ? "up " + upFor(p.started) : "exit " + p.exit_code}</td><td class="mono sub">${esc(p.command)}</td></tr>`).join("");
   cards.push(`<div class="card wide"><h3>Processes<span class="right">${S.procs.filter((p) => p.running).length} running</span></h3>${pr ? `<table>${pr}</table>` : '<div class="down">nothing started yet — press ▶ on a profile</div>'}</div>`);
@@ -238,6 +247,58 @@ function connectTerm(t) {
   ws.onclose = (ev) => { if (t.ws === ws && terms.has(t.id) && ev.code !== 4404) setTimeout(() => terms.has(t.id) && connectTerm(t), 1500); };
   t.ws = ws;
 }
+// ------------------------------------------------------------------ API keys (spec §9)
+let KEYSTAT = null;
+const refreshKeys = () => api("GET", "/api/keys").then((r) => { KEYSTAT = r; renderOverview(); }).catch(() => {});
+function keysDialog() {
+  const row = (k) => `<div class="key-row" data-key="${esc(k.name)}">
+      <div class="key-head"><b>${esc(k.label)}</b> <span class="mono sub">${esc(k.name)}</span>
+        <span class="right sub" data-state>${k.set ? `set · …${esc(k.last4.replace(/^…/, ""))}` : "not set"}</span></div>
+      <div class="sub">used by ${k.used_by.map(esc).join(", ")} (read at start)${k.shadowed ? ' · <span class="warn">the shell ops was started from exports it, which overrides .env: unset it there</span>' : ""}</div>
+      <div class="key-edit"><input type="password" autocomplete="off" spellcheck="false" placeholder="paste a new key" data-v>
+        <button type="button" class="small" data-t title="one read-only call to the provider: the typed key, or the saved one">test</button>
+        <button type="button" class="small primary" data-s>save</button>
+        <button type="button" class="small ghost danger" data-c ${k.set ? "" : "disabled"}>clear</button></div>
+      <div class="sub" data-msg></div></div>`;
+  const d = openDialog(`<div class="dlg-head"><h3>API keys</h3><p>Kept in the repo's <span class="mono">.env</span> (git-ignored), written owner-only.
+      A value goes in and never comes back out to this page. A process reads its keys when it starts, so a change takes a restart.</p></div>
+    <div class="dlg-body" data-rows>${KEYSTAT.keys.map(row).join("")}</div>
+    <div class="dlg-foot"><span class="dlg-err err"></span><span class="spacer"></span><button type="button" data-cancel>Close</button></div>`, async () => {});
+  d.addEventListener("close", refreshKeys, { once: true });
+  d.querySelectorAll(".key-row").forEach((el) => {
+    const name = el.dataset.key, v = $("[data-v]", el), msg = $("[data-msg]", el);
+    v.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("[data-s]", el).click(); } });
+    const busy = (b) => el.querySelectorAll("button").forEach((x) => (x.disabled = b));
+    $("[data-t]", el).onclick = async () => {
+      busy(true); msg.textContent = `asking the provider about the ${v.value ? "typed" : "saved"} key…`;
+      try { const { result: r } = await api("POST", `/api/keys/${name}/test`, { value: v.value || null }); msg.innerHTML = `<span class="${r.ok ? "ok" : "err"}">${esc(r.message)}</span>`; }
+      catch (err) { msg.innerHTML = `<span class="err">${esc(err.message)}</span>`; }
+      busy(false); $("[data-c]", el).disabled = !KEYSTAT.keys.find((x) => x.name === name).set;
+    };
+    const save = async (value) => {
+      busy(true);
+      try {
+        const r = await api("POST", `/api/keys/${name}`, { value });
+        KEYSTAT = { ...KEYSTAT, keys: r.keys, mode: r.mode };
+        const k = r.keys.find((x) => x.name === name);
+        $("[data-state]", el).textContent = k.set ? `set · …${k.last4.replace(/^…/, "")}` : "not set";
+        v.value = "";
+        const procs = r.restart || [];
+        msg.innerHTML = `${value ? "Saved." : "Cleared."} ${procs.length ? `Running with the old one: ${procs.map((p) => esc(p.title)).join(", ")}. <button type="button" class="small" data-r>restart ${procs.length === 1 ? "it" : "them"}</button>` : "Nothing running uses it."}`;
+        $("[data-r]", el)?.addEventListener("click", async (e) => {
+          e.target.disabled = true;
+          for (const p of procs) await api("POST", `/api/procs/${encodeURIComponent(p.id)}/restart`).catch(() => {});
+          msg.textContent = `Restarted ${procs.map((p) => p.title).join(", ")}.`;
+        });
+      } catch (err) { msg.innerHTML = `<span class="err">${esc(err.message)}</span>`; }
+      busy(false); $("[data-c]", el).disabled = !KEYSTAT.keys.find((x) => x.name === name).set;
+    };
+    $("[data-s]", el).onclick = () => { if (!v.value.trim()) { msg.textContent = "paste a key first"; return; } save(v.value.trim()); };
+    $("[data-c]", el).onclick = () => { if (confirm(`Remove ${name} from .env?`)) save(null); };
+  });
+}
+document.addEventListener("click", (e) => { if (e.target.closest("[data-keys]")) { e.preventDefault(); keysDialog(); } });
+
 // ------------------------------------------------------------------ the world tab (spec §8)
 // The world server's own page, embedded: whatever world is live, seen from a desktop browser. Loaded from the
 // world server's tailnet address (https, so the microphone works and an https ops page may frame it), never
@@ -498,6 +559,7 @@ function editService(sn) {
 // ------------------------------------------------------------------ boot
 setInterval(() => { renderTermbars(); }, 1000);
 connectEvents();
+refreshKeys();
 // A link to #assets or #assets/<id> opens the Assets tab — once its module has loaded.
 const openFromHash = () => { if (location.hash.startsWith("#assets")) showTab("assets"); else if (location.hash === "#world") showTab(WORLD_TAB); };
 if (window.OpsAssets) openFromHash(); else document.addEventListener("ops-assets-ready", openFromHash, { once: true });
