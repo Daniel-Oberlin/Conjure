@@ -336,3 +336,15 @@ html.as-fs-on, html.as-fs-on body { overflow: hidden; }
 .as-job .as-frow { margin: 4px 0 0 4px; }
 .as-gclist { max-height: 220px; overflow: auto; margin: 6px 0; }
 
+/* ---- the world tab (spec §8) */
+#pane-world { display: none; flex-direction: column; }
+#pane-world.active { display: flex; }
+.world-bar { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid var(--line); background: var(--panel); flex: none; }
+.world-bar select { width: auto; }
+.world-bar .grow { flex: 1; }
+.world-bar label { display: flex; align-items: center; gap: 4px; }
+a.button { display: inline-block; border: 1px solid var(--line); border-radius: 4px; color: var(--text); text-decoration: none; background: var(--panel-2); }
+a.button.small { padding: 0 6px; font-size: 12px; line-height: 20px; }
+.world-msg { padding: 24px; color: var(--dim); }
+#world-frame { flex: 1; width: 100%; border: 0; background: #000; }
+

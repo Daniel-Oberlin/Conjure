@@ -346,3 +346,27 @@ field again:
   capture is a folder name under `temp/vrh`). A job that writes the catalog asks the world server for a
   snapshot first (`POST /admin/snapshot`) and does not start without one; the terminal prints its path. A
   capture import without commit is a dry run and takes none.
+
+## 8. World — the live world, in the page
+
+The **◉ world** tab embeds the world server's own page, the one a headset opens, so you can be in the live
+world from a desktop browser: mouse to look, WASD to move, voice through the page. It shows whatever world
+is live. There is one live world per server and every client shares it, so this tab only looks; changing
+which world is live is in the backlog. Code: the world-tab section of `conjure/ops/static/ops.js`.
+
+- **Loaded from the world server's address, never through ops.** The client is dozens of scripts, a
+  websocket and audio. Forwarding that would copy the world server's whole surface into ops, which forwards
+  named routes only (§7.1). The address is the world server's Tailscale https publication (`tailscale serve`,
+  read into the status as for the overview's headset links), found by the world server's port. Https
+  matters twice: an https ops page cannot frame an http one, and the browser grants the microphone only over
+  https. With no publication and ops opened on `localhost` over http, the tab uses the world server's local
+  address instead; otherwise it says why it cannot frame it.
+- **As whom**: a user picker sets `?user=`, as the headset links do, remembered in the browser. There is no
+  sign-in; the world page has none either. As daniel, the headset stays the source of daniel's gaze (a client
+  in XR wins it, `GAZE_XR_HOLD`); as another user, you appear in the room as that user.
+- **Leaving the tab unloads the page**, so a hidden tab does not stay connected (a client in the overview, a
+  presence relayed to the room) or keep rendering. **keep connected** leaves it loaded instead. Measured in
+  the sandbox: the client listed as joined while the tab was shown, gone 12 s after switching to the overview,
+  joined again on return.
+- The iframe is allowed the microphone, camera, WebXR, autoplay, fullscreen and gamepads. **pop out** opens
+  the same address in its own browser tab; ↻ reloads it. `#world` links straight to the tab.

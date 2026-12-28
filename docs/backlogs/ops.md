@@ -75,3 +75,16 @@ any of this, and nothing can remove a retarget.
   then, the 4 stale ones that still have a signature appear in the clip picker's "retargeted for it" group
   beside current ones, with nothing to tell them apart; the picker could hide or mark them meanwhile.
 
+## The world tab, after the first version
+
+The tab (spec §8) shows the live world; it never changes which world is live. Next, decided with Daniel
+2026-12-28:
+
+- **Make live.** A picker over a user's worlds (and sessions) that switches the live one through the world
+  server's existing switch routes (`/session/switch`, the world switch), forwarded by name. Switching moves
+  every client, the headset included, so the picker shows who is connected first (from `/admin/clients`):
+  "daniel's headset is in space-2 and will move with it". Looking never switches anything.
+- **Place from the Assets tab** (phase 4's "place this in the live world") lands where the world tab shows it.
+- Check that the voice link works inside the iframe: the page is a different origin from ops (:443 against
+  :8070), and the microphone is granted per origin.
+

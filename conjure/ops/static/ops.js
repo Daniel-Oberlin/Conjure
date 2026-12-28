@@ -78,7 +78,7 @@ function fmtDur(sec) {
   return Math.floor(sec / 86400) + "d";
 }
 
-function render() { renderTop(); renderServices(); renderTabs(); renderOverview(); renderTermbars(); }
+function render() { renderTop(); renderServices(); renderTabs(); renderOverview(); renderTermbars(); if (activeTab === "world") { if (!worldSrc) loadWorld(false); else renderWorldBar(); } }
 
 function renderTop() {
   const st = S.status || {}, w = st.world, a = st.agent, live = (w && w.state) || {};
@@ -121,7 +121,8 @@ function renderServices() {
 
 function renderTabs() {
   const t = [`<div class="tab ${activeTab === "overview" ? "active" : ""}" data-tab="overview">◆ overview</div>`,
-             `<div class="tab ${activeTab === "assets" ? "active" : ""}" data-tab="assets">▦ assets</div>`];
+             `<div class="tab ${activeTab === "assets" ? "active" : ""}" data-tab="assets">▦ assets</div>`,
+             `<div class="tab ${activeTab === "world" ? "active" : ""}" data-tab="world">◉ world</div>`];
   for (const p of S.procs) {
     const dot = p.stopping ? "busy" : p.running ? "ok" : p.exit_code ? "bad" : "";
     t.push(`<div class="tab ${activeTab === p.id ? "active" : ""}" data-tab="${esc(p.id)}"><span class="dot ${dot}"></span>${esc(p.title || p.id)}${!p.running ? `<span class="x" data-close="${esc(p.id)}" title="close">×</span>` : ""}</div>`);
@@ -188,8 +189,7 @@ function renderOverview() {
   // links
   const tn = st.tailnet, users = st.users && st.users.length ? st.users : ["daniel"];
   if (tn && tn.host) {
-    const worldPort = Object.entries(tn.serves || {}).find(([, v]) => /:8080\/?$/.test(v));
-    const base = worldPort ? `https://${tn.host}${worldPort[0] === "443" ? "" : ":" + worldPort[0]}` : null;
+    const base = tailnetWorld();
     cards.push(`<div class="card"><h3>Headset links<span class="right">${esc(tn.host)}</span></h3><div class="links">
       ${base ? users.map((u) => `<div><a href="${base}/?user=${encodeURIComponent(u)}" target="_blank">${esc(base)}/?user=${esc(u)}</a></div>`).join("") : '<div class="down">the world server isn\'t published on the tailnet — run the Tailscale serve service</div>'}
       </div></div>`);
@@ -238,13 +238,73 @@ function connectTerm(t) {
   ws.onclose = (ev) => { if (t.ws === ws && terms.has(t.id) && ev.code !== 4404) setTimeout(() => terms.has(t.id) && connectTerm(t), 1500); };
   t.ws = ws;
 }
+// ------------------------------------------------------------------ the world tab (spec §8)
+// The world server's own page, embedded: whatever world is live, seen from a desktop browser. Loaded from the
+// world server's tailnet address (https, so the microphone works and an https ops page may frame it), never
+// proxied through ops: the client is dozens of scripts, a websocket and audio, and ops forwards named routes
+// only. Unloaded when the tab is left, unless "keep connected" — a hidden page still holds a socket (a client
+// in the overview, a presence in the room) and still renders.
+function tailnetWorld() {
+  const tn = (S.status || {}).tailnet;
+  if (!tn || !tn.host) return null;
+  const port = (S.status.urls?.world || "").match(/:(\d+)\/?$/)?.[1] || "8080";
+  const hit = Object.entries(tn.serves || {}).find(([, v]) => new RegExp(`:${port}/?$`).test(v));
+  return hit ? `https://${tn.host}${hit[0] === "443" ? "" : ":" + hit[0]}` : null;
+}
+function worldBase() {
+  const tn = tailnetWorld();
+  if (tn) return tn;
+  // No tailnet publication: the world server's own address works only from this machine, over http.
+  const local = (S.status || {}).urls?.world;
+  return local && location.protocol === "http:" && /^(localhost|127\.0\.0\.1)$/.test(location.hostname) ? local : null;
+}
+const W_KEEP = "ops.world.keep", W_USER = "ops.world.user";
+let worldSrc = "";
+function worldURL() {
+  const base = worldBase(), user = localStorage.getItem(W_USER) || localStorage.getItem("ops.user") || "daniel";
+  return base ? `${base}/?user=${encodeURIComponent(user)}` : "";
+}
+function renderWorldBar() {
+  const users = (S.status || {}).users?.length ? S.status.users : ["daniel"];
+  const user = localStorage.getItem(W_USER) || localStorage.getItem("ops.user") || "daniel";
+  const live = ((S.status || {}).world || {}).state || {}, url = worldURL();
+  const html = `<span class="sub">as</span> <select id="w-user">${[...new Set([user, ...users])].map((u) => `<option ${u === user ? "selected" : ""}>${esc(u)}</option>`).join("")}</select>
+    <span class="sub">live: <b>${esc(live.world || "?")}</b>${live.space ? ` · space ${esc(live.space)}` : ""}</span>
+    <span class="grow"></span>
+    <label class="sub" title="stay in the world while another tab is shown"><input type="checkbox" id="w-keep" ${localStorage.getItem(W_KEEP) === "1" ? "checked" : ""}> keep connected</label>
+    <button class="small" id="w-reload" title="reload the world page">↻</button>
+    ${url ? `<a class="button small" href="${esc(url)}" target="_blank" rel="noopener" title="open it in its own browser tab">pop out ↗</a>` : ""}`;
+  const bar = $("#world-bar");
+  if (bar.dataset.k === html) return;
+  bar.dataset.k = html; bar.innerHTML = html;
+  $("#w-user").onchange = (e) => { localStorage.setItem(W_USER, e.target.value); loadWorld(true); };
+  $("#w-keep").onchange = (e) => localStorage.setItem(W_KEEP, e.target.checked ? "1" : "0");
+  $("#w-reload").onclick = () => loadWorld(true);
+}
+function loadWorld(force) {
+  renderWorldBar();
+  const url = worldURL(), fr = $("#world-frame"), msg = $("#world-msg");
+  msg.textContent = url ? "" : (location.protocol === "https:"
+    ? "The world server isn't published on the tailnet, so this https page cannot frame it. Start the Tailscale serve service."
+    : "The world server's address isn't known yet.");
+  msg.style.display = url ? "none" : "";
+  if (!url) { fr.removeAttribute("src"); worldSrc = ""; return; }
+  if (force || worldSrc !== url) { worldSrc = url; fr.src = url; }
+}
+function leaveWorld() {
+  if (localStorage.getItem(W_KEEP) === "1") return;
+  $("#world-frame").removeAttribute("src"); worldSrc = "";
+}
+
 // Panes that are not processes. The Assets tab is its own module (assets.js), loaded after this script.
-const FIXED_TABS = new Set(["overview", "assets"]);
+const FIXED_TABS = new Set(["overview", "assets", "world"]);
 function showTab(id) {
   if (activeTab === "assets" && id !== "assets") window.OpsAssets?.deactivate();
+  if (activeTab === "world" && id !== "world") leaveWorld();
   activeTab = id;
   document.querySelectorAll(".pane").forEach((p) => p.classList.remove("active"));
-  if (id === "overview") { $("#pane-overview").classList.add("active"); if (location.hash) history.replaceState(null, "", location.pathname); }
+  if (id === "world") { $("#pane-world").classList.add("active"); if (location.hash !== "#world") history.replaceState(null, "", "#world"); loadWorld(false); setTimeout(() => $("#world-frame").focus(), 50); }
+  else if (id === "overview") { $("#pane-overview").classList.add("active"); if (location.hash) history.replaceState(null, "", location.pathname); }
   else if (id === "assets") { $("#pane-assets").classList.add("active"); window.OpsAssets?.activate(); }
   else { const t = ensureTerm(id); t.pane.classList.add("active"); requestAnimationFrame(() => { try { t.fit.fit(); } catch {} t.term.focus(); }); }
   renderTabs();
@@ -389,6 +449,6 @@ function editService(sn) {
 setInterval(() => { renderTermbars(); }, 1000);
 connectEvents();
 // A link to #assets or #assets/<id> opens the Assets tab — once its module has loaded.
-const openFromHash = () => { if (location.hash.startsWith("#assets")) showTab("assets"); };
+const openFromHash = () => { if (location.hash.startsWith("#assets")) showTab("assets"); else if (location.hash === "#world") showTab("world"); };
 if (window.OpsAssets) openFromHash(); else document.addEventListener("ops-assets-ready", openFromHash, { once: true });
 window.addEventListener("hashchange", openFromHash);
