@@ -15,7 +15,12 @@
   --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
 }
 * { box-sizing: border-box; }
-html, body { height: 100%; margin: 0; }
+/* The page is exactly the window and never moves; only its panels scroll. `overflow: hidden` alone is not
+   enough: a trackpad still rubber-bands the whole page (macOS elastic overscroll), and a panel scrolled to
+   its end hands the rest of the gesture to the page. `none` on the root stops the bounce; `contain` on every
+   scroll container (the property means nothing on anything else) keeps a gesture inside the panel. */
+html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; }
+* { overscroll-behavior: contain; }
 body {
   background: var(--bg); color: var(--text); font: 13px/1.45 var(--sans);
   display: grid; grid-template: "top top" 44px "side main" 1fr / 290px 1fr; overflow: hidden;
