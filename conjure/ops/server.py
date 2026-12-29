@@ -65,6 +65,9 @@ class JobReq(BaseModel):
     capture: str = ""            # import-capture: a folder name under temp/vrh
     commit: bool = False         # import-capture: write, rather than the dry run
     force: bool = False          # refresh-models --force
+    source: str = ""             # retarget-clips: figure A (its shipped clips)
+    target: str = ""             # retarget-clips: figure B (gets them)
+    max: int = 0                 # retarget-clips --max
 
 
 # Heavy catalog jobs (spec §7.6): run as the real command in an ops terminal, never as a web form. Each
@@ -76,7 +79,9 @@ JOBS = {
     "caption": ("label the assets that have none (image → text)", True),
     "refresh-models": ("re-derive model attributes and clip signatures from their bytes", True),
     "import-capture": ("import one reconstructed capture (temp/vrh/<name>); dry run unless committed", True),
+    "retarget-clips": ("retarget figure A's shipped clips for figure B; dry run unless committed", True),
 }
+_ASSET_ID = re.compile(r"^[A-Za-z0-9_-]+\.[a-z0-9]+$")
 
 
 def job_argv(req: JobReq) -> tuple[list[str], bool]:
@@ -93,6 +98,12 @@ def job_argv(req: JobReq) -> tuple[list[str], bool]:
                 or not (CAPTURES / name).is_dir():
             raise ValueError(f"no capture {name!r} under temp/vrh")
         return [py, "scripts/import_capture.py", f"temp/vrh/{name}", *(["--commit"] if req.commit else [])], req.commit
+    if req.job == "retarget-clips":
+        a, b = req.source.strip(), req.target.strip()
+        if not (_ASSET_ID.match(a) and _ASSET_ID.match(b)) or a == b:
+            raise ValueError("retarget-clips takes two different figure asset ids (like 9bdfa7657b6d6254.glb)")
+        extra = (["--commit"] if req.commit else []) + ([f"--max={req.max}"] if req.max > 0 else [])
+        return [py, "-m", "conjure.ctl", "retarget-clips", a, b, *extra], req.commit
     raise ValueError(f"no job {req.job!r}")
 
 

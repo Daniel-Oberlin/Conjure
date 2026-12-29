@@ -65,7 +65,8 @@ def rank(data: dict, asset_dir: Optional[Path] = None, *, all: bool = False,
         return {"id": r["id"], "label": r.get("label") or r["id"], "source": _source(r),
                 "kind": a.get("clip_kind"), "duration_s": a.get("duration_s"),
                 "activity_deg_s": a.get("activity_deg_s"), "voice": voiced.get(r["id"]),
-                "retargeted": bool(a.get("retargeted_from")), "hidden": why}
+                "retargeted": bool(a.get("retargeted_from")), "from": a.get("retargeted_from") or None,
+                "hidden": why}
 
     def has_file(r: dict) -> bool:
         return asset_dir is None or (asset_dir / (r.get("filename") or r["id"])).is_file()

@@ -246,6 +246,20 @@ on it, with play/pause (space bar), scrub, speed and the clip's voice in sync. T
    53 of 53 tracks bound, with its voice. A figure with no humanoid map (Tamaki) gets no such group, and the
    picker says why.
 
+**by move / by performer** beside the picker (remembered in the browser): by move is the ranked order
+above; by performer splits each long group (8 or more) into one list per performer, most clips first, so
+"323 clips, mostly `1_idle` by different people" reads as 17 short lists of one person's moves (bikini2,
+measured). Ordering by how alike two bodies are is still in the backlog.
+
+**Bulk: `conjure.ctl retarget-clips A B [--commit] [--max N] [--all]`**, also the ⚙ job `retarget-clips`.
+Every clip shipped with figure A, for figure B: a dry run lists each with `+` (to make) or why it is
+skipped — already retargeted for B (matched by the entries' `from`, the source id), B has a move by that
+name on its own rig, or the picker leaves it out (short, still, a prop, a repeat; `--all` tries those
+anyway). `--commit` makes them one `admin/assets/<B>/retarget` call at a time, the picker button's own
+route, so each is made as one made by hand and an existing one is reused; `--max` makes only the first N.
+Same rig, or a target that cannot take retargets, stops before anything. Measured in the sandbox: Akari →
+bikini2, 62 shipped, 41 to make, 21 skipped; `--max 2 --commit` made two, and the next dry run skipped them.
+
 Left out, and counted under the picker with a link that shows them: stale retargets, clips naming a fixture (`capture_set.
 wants_props`; the `(rigsig)` suffix is stripped first, since its hex can spell `bed`), clips under 1°/s of body
 motion (blinks and squints: the face, or nothing), clips under 0.2 s, repeats of a performance already
@@ -373,7 +387,8 @@ field again:
   turntable straight from the folder or its pack zip, and its card thumbnail is drawn but not stored (there
   is no row to keep it on). `POST admin/polypizza/import {cid, owner}` runs the extraction that placing it
   runs (`_catalog_from_collection`, shared with `place_cached_asset`), without placing it.
-- **Jobs** (⚙): `reindex`, `caption`, `refresh-models [--force]` and `import-capture <name> [--commit]`
+- **Jobs** (⚙): `reindex`, `caption`, `refresh-models [--force]`, `import-capture <name> [--commit]` and
+  `retarget-clips <A> <B> [--commit] [--max N]` (§7.3)
   each open an ops terminal tab running the real command (`POST /api/jobs`, a fixed list in `JOBS`; a
   capture is a folder name under `temp/vrh`). A job that writes the catalog asks the world server for a
   snapshot first (`POST /admin/snapshot`) and does not start without one; the terminal prints its path. A

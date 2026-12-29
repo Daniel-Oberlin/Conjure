@@ -647,14 +647,24 @@ async function figureBar(d, el, v, all = false, pick = null, pickNotes = null) {
   const byId = new Map();
   const opt = (c) => { byId.set(c.id, c); const bits = [c.source, c.duration_s != null ? fmtSec(c.duration_s) : "", c.voice ? "voice" : "", c.hidden ? `hidden: ${c.hidden}` : ""].filter(Boolean).join(" · ");
     return `<option value="${c.retargetable ? "rt" : "id"}:${esc(c.id)}">${esc(c.label)}${bits ? " — " + esc(bits) : ""}</option>`; };
+  // By performer: each long group splits into one optgroup per performer (most clips first), so "1_idle by
+  // 14 people" reads as 14 short lists of one person's moves. By move: the ranked order (§7.3).
+  const byPerf = localStorage.getItem("as.clipOrder") === "performer";
+  const view = byPerf ? groups.flatMap((g) => {
+    if (g.key === "shipped" || g.key === "hidden" || g.clips.length < 8) return [g];
+    const per = new Map(); g.clips.forEach((c) => { const k = c.source || "unknown"; per.has(k) ? per.get(k).push(c) : per.set(k, [c]); });
+    return [...per].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
+      .map(([who, clips]) => ({ key: g.key, title: `${g.title} · ${who}`, clips }));
+  }) : groups;
   const why = Object.entries(list.hidden || {}).map(([k, n]) => `${n} ${{ prop: "want a prop", still: "barely move", short: "too short", duplicate: "repeats", stale: "are stale retargets", no_file: "have no file" }[k] || k}`).join(", ");
   bar.innerHTML = `
     <div class="as-clipbar">
       <select data-f="clip" title="play a clip on this model">
         <option value="">no clip — rest pose${total ? ` (${total} to choose from)` : ""}</option>
         ${own.length ? `<optgroup label="in the file">${own.map((c, k) => `<option value="own:${k}">${esc(c.name || "clip " + (k + 1))} — ${fmtSec(c.duration)}</option>`).join("")}</optgroup>` : ""}
-        ${groups.map((g) => `<optgroup label="${esc(g.title)} · ${g.clips.length}">${g.clips.map(opt).join("")}</optgroup>`).join("")}
+        ${view.map((g) => `<optgroup label="${esc(g.title)} · ${g.clips.length}">${g.clips.map(opt).join("")}</optgroup>`).join("")}
       </select>
+      <select data-f="order" title="order the clips: the ranked list, or one list per performer"><option value="move">by move</option><option value="performer" ${byPerf ? "selected" : ""}>by performer</option></select>
       <button class="small" data-f="play" disabled>▶</button>
       <input type="range" data-f="scrub" min="0" max="1" step="0.01" value="0">
       <span class="mono sub" data-f="time">0.00 / 0.00</span>
@@ -662,6 +672,7 @@ async function figureBar(d, el, v, all = false, pick = null, pickNotes = null) {
     </div>
     <div class="sub as-figwhy"><span data-f="info"></span>${hiddenN ? ` ${esc(why)} — not offered. <a href="#" data-f="all">${all ? "hide them" : "show them"}</a>` : ""}${list.retarget_blocked ? ` <span title="why no clip from another rig is offered">· no retargeting: ${esc(list.retarget_blocked)}</span>` : ""}</div>`;
   const f = (n) => bar.querySelector(`[data-f="${n}"]`), info = f("info");
+  f("order").onchange = (e) => { localStorage.setItem("as.clipOrder", e.target.value); figureBar(d, el, v, all, f("clip").value.slice(3) || null); };
   let voice = null;
   const playBtn = () => { f("play").textContent = v.player?.playing ? "❚❚" : "▶"; f("play").disabled = !v.player?.mixer; };
   f("clip").addEventListener("change", async (e) => {
@@ -1016,10 +1027,15 @@ async function toolsPanel() {
   jobsEl.innerHTML = j.jobs.map((x) => `<div class="as-job"><button class="small" data-job="${x.job}">${x.job}</button> <span class="sub">${esc(x.about)}</span>
     ${x.job === "refresh-models" ? `<label class="cb sub"><input type="checkbox" data-force> --force</label>` : ""}
     ${x.job === "import-capture" ? `<div class="as-frow"><select data-capture>${j.captures.map((c) => `<option>${esc(c)}</option>`).join("")}</select>
-      <label class="cb sub"><input type="checkbox" data-commit> commit (otherwise a dry run)</label></div>` : ""}</div>`).join("");
+      <label class="cb sub"><input type="checkbox" data-commit> commit (otherwise a dry run)</label></div>` : ""}
+    ${x.job === "retarget-clips" ? `<div class="as-frow"><input data-rsrc placeholder="figure A id (its shipped clips)">
+      → <input data-rdst placeholder="figure B id (gets them)" value="${esc(st.sel || "")}">
+      <label class="sub">max <input data-rmax type="number" min="0" value="0" style="width:4em"></label>
+      <label class="cb sub"><input type="checkbox" data-rcommit> commit (otherwise a dry run)</label></div>` : ""}</div>`).join("");
   jobsEl.querySelectorAll("[data-job]").forEach((b) => b.onclick = async () => {
     const body = { job: b.dataset.job, force: !!$("[data-force]", jobsEl)?.checked && b.dataset.job === "refresh-models" };
     if (body.job === "import-capture") { body.capture = $("[data-capture]", jobsEl).value; body.commit = $("[data-commit]", jobsEl).checked; }
+    if (body.job === "retarget-clips") { body.source = $("[data-rsrc]", jobsEl).value.trim(); body.target = $("[data-rdst]", jobsEl).value.trim(); body.max = +$("[data-rmax]", jobsEl).value || 0; body.commit = $("[data-rcommit]", jobsEl).checked; }
     b.disabled = true;
     try {
       const r = await post("/api/jobs", body);

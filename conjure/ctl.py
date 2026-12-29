@@ -23,6 +23,7 @@ import argparse
 import json
 import logging
 import sys
+import time
 import uuid
 
 import httpx
@@ -678,6 +679,73 @@ def cmd_clip(s: Settings, a) -> None:
          + (f"\nwarning: {out['warning']}" if out.get("warning") else ""))
 
 
+def retarget_plan(src_clips: dict, dst_clips: dict, *, every: bool = False) -> list[dict]:
+    """What `retarget-clips` would do: each clip SHIPPED with the source figure, and whether the target
+    gets it. `make` when the target's picker offers it under "can be retargeted"; otherwise `skip`, with
+    why — already retargeted for that rig, or left out as the picker leaves it out (short, still, a prop,
+    a repeat of one it has). `every` tries those too; the world server still refuses what it cannot do."""
+    shipped = next((g["clips"] for g in src_clips.get("groups") or [] if g["key"] == "shipped"), [])
+    offered = {c["id"] for g in dst_clips.get("groups") or [] if g["key"] == "retargetable" for c in g["clips"]}
+    groups = dst_clips.get("groups") or []
+    made = {c.get("from") for g in groups if g["key"] == "retargeted" for c in g["clips"]}
+    has = {c["label"] for g in groups if g["key"] in ("shipped", "native") for c in g["clips"]}
+    out = []
+    for c in shipped:
+        if c["id"] in offered or every:
+            out.append({**c, "do": "make", "why": "" if c["id"] in offered else "not offered; trying anyway"})
+        elif c["id"] in made:
+            out.append({**c, "do": "skip", "why": "already retargeted for it"})
+        elif c["label"] in has:
+            out.append({**c, "do": "skip", "why": "it already has a move by this name on its own rig"})
+        else:
+            out.append({**c, "do": "skip", "why": "left out as the picker leaves it out (short, still, a prop or a repeat)"})
+    return out
+
+
+def cmd_retarget_clips(s: Settings, a) -> None:
+    """Retarget every clip shipped with figure A for figure B (ops spec §7.3): a dry run unless --commit.
+    One `admin/assets/<B>/retarget` call per clip, the route the clip picker's button uses, so each clip
+    is made exactly as one made by hand (owner, voice, notes) and an existing one is reused."""
+    src, dst = _get(s, f"/admin/assets/{a.source}/clips"), _get(s, f"/admin/assets/{a.target}/clips")
+    for name, d in (("source", src), ("target", dst)):
+        if d.get("ok") is False:
+            print(f"error: {name}: {d.get('error')}"); return
+    if not src.get("rig_sig") or not dst.get("rig_sig"):
+        print("error: both must be figures with a humanoid rig"); return
+    if src["rig_sig"] == dst["rig_sig"]:
+        print(f"nothing to do: both are on rig {src['rig_sig']}, so B plays A's clips as they are"); return
+    if dst.get("retarget_blocked"):
+        print(f"error: the target cannot take retargets: {dst['retarget_blocked']}"); return
+    plan = retarget_plan(src, dst, every=a.all)
+    make = [c for c in plan if c["do"] == "make"]
+    if a.max and len(make) > a.max:
+        for c in make[a.max:]:
+            c["do"], c["why"] = "skip", f"past --max {a.max}"
+        make = make[:a.max]
+    print(f"{a.source} ({src['rig_sig']}) → {a.target} ({dst['rig_sig']}): {len(plan)} shipped, "
+          f"{len(make)} to make, {len(plan) - len(make)} skipped")
+    for c in plan:
+        print(f"  {'+' if c['do'] == 'make' else '·'} {c['label']:<32} {c['why']}")
+    if not a.commit:
+        print("dry run: nothing written. Run again with --commit to make them."); return
+    made = reused = failed = 0
+    for k, c in enumerate(make, 1):
+        t0 = time.time()
+        try:
+            r = _post(s, f"/admin/assets/{a.target}/retarget", {"clip": c["id"]})
+        except httpx.HTTPError as exc:
+            r = {"ok": False, "error": str(exc)}
+        dt = time.time() - t0
+        if r.get("ok") is False:
+            failed += 1; print(f"  [{k}/{len(make)}] ✗ {c['label']}: {r.get('error')}")
+        elif r.get("existing"):
+            reused += 1; print(f"  [{k}/{len(make)}] = {c['label']}: already made → {r['id']}")
+        else:
+            made += 1; print(f"  [{k}/{len(make)}] ✓ {c['label']} → {r['id']} ({dt:.0f} s)"
+                             + ("".join(f"\n      note: {n}" for n in (r.get("notes") or []))))
+    print(f"done: {made} made, {reused} already there, {failed} failed")
+
+
 def cmd_refresh_models(s: Settings, a) -> None:
     """Re-derive every model's catalog attributes from its bytes — bone map, frame, joint limits, and
     whether it is a figure at all. Placement does this one model at a time; this is the batch form, for
@@ -815,6 +883,13 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("caption", help="backfill labels for assets with none (image→text via Gemini)") \
         .set_defaults(fn=cmd_caption)
 
+    a = sub.add_parser("retarget-clips", help="retarget figure A's shipped clips for figure B (dry run unless --commit)")
+    a.set_defaults(fn=cmd_retarget_clips)
+    a.add_argument("source", help="figure A's asset id (its shipped clips)")
+    a.add_argument("target", help="figure B's asset id (gets the retargets)")
+    a.add_argument("--commit", action="store_true", help="make them (otherwise only list what would be made)")
+    a.add_argument("--all", action="store_true", help="also try clips the picker leaves out (short, still, …)")
+    a.add_argument("--max", type=int, default=0, help="make at most this many (try a few first)")
     a = sub.add_parser("refresh-models", help="re-derive model attributes (figures, bone maps, limits)")
     a.set_defaults(fn=cmd_refresh_models)
     a.add_argument("--force", action="store_true", help="re-extract even rows already up to date")

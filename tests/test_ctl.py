@@ -26,7 +26,7 @@ def test_every_subcommand_binds_a_handler():
             "name-room": ["name-room", "room 2", "kitchen"],
             "clips": ["clips", "jane"], "clip": ["clip", "jane", "1_idle"],
             "pose": ["pose", "jane", "kneel"], "dress": ["dress", "jane"],
-            "wear": ["wear", "hand_l"],
+            "wear": ["wear", "hand_l"], "retarget-clips": ["retarget-clips", "a.glb", "b.glb"],
         }.get(name, [name])
         assert callable(getattr(p.parse_args(args), "fn", None)), name
 

@@ -21,6 +21,9 @@ live setup. Hard-reload ops first (Cmd-Shift-R). Strike an item when it has been
    address, not ops'), hold **T** and speak; the agent should answer through the page.
 8. **Share** (an asset's ✎ → owners): share with another agent, then ✕ to unshare; the creator can't be removed.
 9. **Bulk** (Cmd-click and Shift-click cards): tag a few, untag them; open the delete plan (and cancel).
+10. **Clip order** (a figure's clip picker → "by performer"): the long lists split per performer.
+11. **Bulk retarget** (⚙ → Jobs → retarget-clips): figure A id → figure B id, dry run first; then `max 2`
+    with commit, and check the two play on B. (Akari 9bdfa7657b6d6254.glb → bikini2 9c98bb3e6549132a.glb.)
 
 ---
 
@@ -57,10 +60,8 @@ Left from them:
 "Can be retargeted" in the clip picker with an explicit retarget button, and removing stale retargets, are
 built. Left:
 
-- Bulk: "retarget the shipped clips of figure A for figure B", as a job in an ops terminal (minutes of
-  work), with a dry run listing what would be made and refused.
 - Order "can be retargeted" by how alike the two bodies are, if that can be measured: today it is use, kind,
-  voice, slot order, so 323 clips for bikini2 read as a long list of `1_idle` by performer.
+  voice, slot order. "By performer" (built) makes the long lists readable without measuring anything.
 
 ## The world tab, after the first version
 
