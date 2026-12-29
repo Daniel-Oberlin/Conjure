@@ -7,7 +7,7 @@ dependencies = [
     "fastapi>=0.110",
     "uvicorn[standard]>=0.29",
     "pydantic>=2.6",
-    "mcp>=1.2",
+    "mcp>=1.2,<2",              # 2.x renamed FastMCP and changed the server API
     "httpx>=0.27",
     "python-dotenv>=1.0",
     "trimesh>=4.0",
@@ -78,6 +78,22 @@ packages = ["conjure", "conjure.ops"]
 [tool.setuptools.package-data]
 "conjure.ops" = ["static/*", "static/vendor/*", "static/vendor/three/*", "static/vendor/three/addons/*/*",
                 "static/vendor/spark/*"]
+
+[tool.uv]
+# Linux and macOS only: no Windows build is supported or locked.
+environments = ["sys_platform == 'linux' and python_full_version < '3.15'", "sys_platform == 'darwin' and python_full_version < '3.15'"]
+
+# torch for `embed` / `vision` (docs/specs/install.md §3): on Linux the CPU build, which skips PyPI's
+# multi-GB CUDA download and is what the Framework desktop (a Radeon, no CUDA) runs; on a Mac PyPI's own,
+# which has Metal. GPU builds (ROCm, CUDA) are a manual opt-in, not locked: install.md §3.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

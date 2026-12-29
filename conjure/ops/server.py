@@ -99,6 +99,8 @@ def job_argv(req: JobReq) -> tuple[list[str], bool]:
                 or not (CAPTURES / name).is_dir():
             raise ValueError(f"no capture {name!r} under temp/vrh")
         return [py, "scripts/import_capture.py", f"temp/vrh/{name}", *(["--commit"] if req.commit else [])], req.commit
+    if req.job == "update":                  # this machine from origin/main (install.md §4); writes no catalog
+        return [py, "-m", "conjure.update"], False
     if req.job == "retarget-clips":
         a, b = req.source.strip(), req.target.strip()
         if not (_ASSET_ID.match(a) and _ASSET_ID.match(b)) or a == b:
@@ -526,6 +528,13 @@ def create_app(store: Store | None = None, autostart: bool = True) -> FastAPI:
         return {"ok": True, **{"result": await K.test_key(name, (req.value or "").strip() or None)}}
 
     # ---- catalog jobs, in a terminal (§7.6)
+    # ---- this machine's code against origin/main (install.md §4): the overview's Code card
+    @app.get("/api/update")
+    async def update_status(fetch: bool = True):
+        from .. import update as U
+        st = await asyncio.to_thread(U.status, fetch)
+        return {"ok": True, **st, "follows": "main"}
+
     @app.get("/api/jobs")
     async def jobs():
         caps = sorted(p.name for p in CAPTURES.iterdir() if p.is_dir() and not p.name.startswith(".")) \

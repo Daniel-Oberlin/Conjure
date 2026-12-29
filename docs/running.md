@@ -17,30 +17,23 @@ one task, and they already chained into each other.)*
 ## TL;DR
 
 ```bash
-./scripts/setup.sh                 # system deps + venv + voice extras + JS deps + git hooks + .env + doctor
-#   then edit .env with your keys (see the README), and:
-python -m conjure.doctor           # until all required checks pass
+scripts/bootstrap.sh --system      # uv + the locked packages + system deps + .env + config + hooks + doctor
+#   then add your keys (the README; or ops → overview → API keys), and:
+.venv/bin/python -m conjure.doctor # until all required checks pass
 ```
 
-World-server-only (no voice) needs no system deps and no key:
+Later: `.venv/bin/python -m conjure.update` (or the ops overview's **Code → update…**) pulls `main` and
+reinstalls only what changed. The whole story, including copying a library to another machine and the
+data migrations, is [specs/install.md](./specs/install.md).
 
-```bash
-python3 -m venv .venv && source .venv/bin/activate
-pip install -e .                   # base: world server + MCP, no voice
-```
+## What the install does
 
-## What `setup.sh` actually does
-
-In order, all idempotent:
-
-1. **System deps** — `portaudio` + `espeak-ng` via Homebrew (macOS) or apt (Linux). Bails on macOS if
-   Homebrew is absent; warns and continues on any other OS.
-2. **venv** — creates `.venv` if missing, activates it.
-3. **`pip install -e ".[voice]"`** — the heavy one (pulls torch).
-4. **`npm install`** — JS test deps, skipped with a notice if Node isn't present.
-5. **Git hooks** — `git config core.hooksPath scripts/git-hooks`, so pre-push runs the fast suite.
-6. **`.env`** — copied from `.env.example` if absent.
-7. **`python -m conjure.doctor`** — the preflight, non-fatal here.
+`scripts/bootstrap.sh` installs uv if missing, makes `.venv` from `uv.lock` (Python pinned in
+`.python-version`), then runs `python -m conjure.install`, which is safe to rerun and checks before it acts:
+system packages (apt, dnf, pacman, zypper or Homebrew; `--system` installs them), `uv sync` with this
+machine's extras (`--extras voice,embed,vision,unity,dev`; default `voice,dev`, remembered), `.env`
+(owner-only), the config folder (`--config-repo URL` clones yours), git hooks, `npm ci`, a Tailscale
+check, and the doctor. `scripts/setup.sh` is now an alias for `bootstrap.sh --system`.
 
 ## What's automatic vs. manual
 
@@ -48,13 +41,14 @@ In order, all idempotent:
 |---|---|
 | **Python packages** | Automatic via `pyproject.toml` — see the extras below. |
 | **Model weights** (Whisper, Kokoro) | Automatic — downloaded from Hugging Face on first run. |
-| **System libraries** (portaudio, espeak-ng) | Not pip-installable → `setup.sh` installs them, or do it by hand (below). |
+| **System libraries** (portaudio, espeak-ng) | Not pip-installable → `conjure.install --system` installs them, or do it by hand (below). |
 | **API keys** | You provide. Listed in `.env.example` and the [README](../README.md); validated by the doctor. |
 | **`adb`** (Quest testing) | `brew install android-platform-tools` — Part 3. |
 | **Node** (JS tests) | Optional. `brew install node`; without it the pre-push hook skips the JS suite. |
 
-Single source of truth for each: **`pyproject.toml`** (Python deps), **`.env.example`** (keys/config),
-this doc + **`scripts/setup.sh`** (system libs), **`conjure/doctor.py`** (the runtime checklist).
+Single source of truth for each: **`pyproject.toml`** + **`uv.lock`** (Python deps), **`.env.example`**
+(keys/config), **`conjure/machine.py`** (system packages per package manager), **`conjure/doctor.py`** (the
+runtime checklist).
 
 ## Dependency extras
 
@@ -67,8 +61,8 @@ pip install -e ".[dev]"          # + pytest, pytest-asyncio, respx.
 ```
 
 `[embed]` is separate on purpose: it's multi-GB, and the catalog runs fine without it on FTS5 + exact
-match. Install it to turn on `search_library`'s semantic half. On a machine with no GPU, use the CPU
-torch wheel to avoid the CUDA download.
+match. Install it to turn on `search_library`'s semantic half. With uv (`conjure.install --extras
+voice,embed,dev`) Linux gets the CPU torch build, skipping the CUDA download (install.md §3).
 
 `[vision]` builds on `[embed]` — same torch + transformers — and adds **torchvision**, which `[embed]`
 does not need: SigLIP's processor handles stills, while a VLM's `AutoProcessor` pulls in a *video*

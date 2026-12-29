@@ -80,15 +80,34 @@ def resolve_config_dir(env: Mapping[str, str] | None = None) -> Path:
     return (home / "config") if home else _xdg_root(env, "XDG_CONFIG_HOME", ".config") / "conjure"
 
 
-def load_settings(config_dir: Path) -> dict:
-    """Read `<config_dir>/settings.json` → dict; `{}` if absent or unreadable (never raises — a
-    broken settings file must not stop the app from booting on defaults)."""
-    path = config_dir / "settings.json"
+def _read_settings_file(path: Path) -> dict:
     try:
         data = json.loads(path.read_text())
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
+
+
+#: This machine's own overrides, beside settings.json and never synced (docs/specs/install.md §5): the
+#: config folder is often a git repo shared between machines, and a data_dir or a Poly Pizza folder is a
+#: path on ONE machine. `python -m conjure.install` adds it to that repo's .gitignore.
+LOCAL_SETTINGS = "settings.local.json"
+
+
+def load_settings(config_dir: Path) -> dict:
+    """Read `<config_dir>/settings.json`, then lay `settings.local.json` over it (each top-level key it has
+    wins; `preferences` merges key by key) → dict; `{}` if absent or unreadable (never raises — a broken
+    settings file must not stop the app from booting on defaults)."""
+    data = _read_settings_file(config_dir / "settings.json")
+    local = _read_settings_file(config_dir / LOCAL_SETTINGS)
+    if not local:
+        return data
+    prefs = {**(data.get("preferences") or {}), **(local.get("preferences") or {})} \
+        if isinstance(data.get("preferences") or {}, dict) and isinstance(local.get("preferences") or {}, dict) else None
+    out = {**data, **local}
+    if prefs is not None and ("preferences" in data or "preferences" in local):
+        out["preferences"] = prefs
+    return out
 
 
 # The template written on first run. `null` for a path key means "use the resolved default" — the
@@ -606,7 +625,7 @@ def save_preference(key: str, value, config_dir: Path | None = None) -> Path:
     if tier_of(key) == "secret":
         raise ValueError("secrets are never saved to settings.json — keep them in .env")
     path = (config_dir or CONFIG_DIR) / "settings.json"
-    data = load_settings(config_dir or CONFIG_DIR) or {}
+    data = _read_settings_file(path)          # the shared file alone: a local override must not leak into it
     prefs = data.get("preferences")
     prefs = {} if not isinstance(prefs, dict) else prefs
     # Strip any secret already sitting in the block — hand-edited in, or written by an older build. This

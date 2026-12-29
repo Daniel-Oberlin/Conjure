@@ -1,6 +1,9 @@
 """Captioner backends + selection (docs/asset-library-plan.md §12)."""
-
 from __future__ import annotations
+
+import importlib.util
+
+import pytest
 
 from conjure.captioner import (LOCAL_CAPTION_MODEL, Captioner, FakeCaptioner,
                                LocalCaptioner, build_captioner, clean_caption)
@@ -32,6 +35,7 @@ def test_build_captioner_honors_provider_and_needs_a_key():
 
 # ---------------------------------------------------------------- the local captioner
 
+@pytest.mark.skipif(importlib.util.find_spec("transformers") is None, reason="needs the vision extra (torch, transformers)")
 def test_the_local_captioner_needs_no_key_and_ignores_a_hosted_default_model():
     """`caption_model` ships holding a Gemini id. Switching only `caption_provider` must not ask a
     local runtime to load "gemini-2.5-flash" — the stale default is stepped over, not obeyed."""
@@ -39,6 +43,7 @@ def test_the_local_captioner_needs_no_key_and_ignores_a_hosted_default_model():
     assert isinstance(c, LocalCaptioner) and c.name == LOCAL_CAPTION_MODEL
 
 
+@pytest.mark.skipif(importlib.util.find_spec("transformers") is None, reason="needs the vision extra (torch, transformers)")
 def test_an_explicit_local_model_is_honored():
     s = _S("local")
     s.caption_model = "some-org/some-vlm"

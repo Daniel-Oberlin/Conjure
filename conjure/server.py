@@ -526,17 +526,14 @@ def _init_state() -> None:
     ensure_settings_file(CONFIG_DIR)
     migrate_project_cache_to_home(PROJECT_CACHE, DATA_DIR, CACHE_ROOT)
     ASSET_CACHE.mkdir(parents=True, exist_ok=True)   # deferred from import → after the home exists
+    # Upgrades (docs/specs/install.md §4): a snapshot first if the catalog's schema or any data migration
+    # is pending, then the catalog opens (upgrading its schema in place), then the numbered migrations run
+    # (each once per data folder: the pre-user world layout, the user-first session tree, world ids,
+    # environment.spacePresentation — agents.md §7.1).
+    from . import migrations
+    migrations.prepare(CACHE)
     library = AssetLibrary(LIBRARY_DB)
-    # One-time, idempotent relocations (docs/specs/agents.md §7.1): first the pre-user layout under the
-    # legacy worlds tree, then the whole worlds/spaces tree → the user-first session tree.
-    _migrate_world_dirs(WORLDS_DIR)                  # pre-user layout → <user>/agents/<agent> (one-time)
-    migrate_cache_to_users(CACHE)                    # worlds/spaces → <data>/users/…/sessions/session-1 (one-time)
-    n = migrate_worlds_to_ids(USERS_DIR)             # worlds re-keyed name → `wld_…` id (one-time, idempotent)
-    if n:
-        print(f"[conjure] migrated {n} world(s) to permanent ids")
-    n = migrate_env_room_to_space_presentation(USERS_DIR)   # environment.room → .spacePresentation (one-time)
-    if n:
-        print(f"[conjure] renamed environment.room → environment.spacePresentation in {n} world(s)")
+    migrations.run(CACHE)
     sessions = SessionRepository(USERS_DIR)
     worlds = WorldRepository(USERS_DIR, sessions=sessions)   # per-name ops route to the scope's active session
     spaces = SpaceStore(USERS_DIR)

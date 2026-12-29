@@ -34,7 +34,8 @@ Three properties follow, and they are the whole design:
 
 One SQLite file, schema-versioned by `PRAGMA user_version` (**v9** today). Known versions migrate in
 place — ALTER, never DROP, because captions and user curation are not recoverable from the
-content-addressed cache. Only a fresh or unrecognised database is rebuilt from disk.
+content-addressed cache. Only a fresh or unrecognised database is rebuilt from disk. Before an upgrade
+runs, the world server copies the catalog to `<data>/backups/` (install.md §4).
 
 ```sql
 assets(

@@ -221,6 +221,9 @@ def test_jobs_run_the_real_command_and_a_writing_job_needs_a_snapshot(tmp_path, 
     assert argv[-3:] == ["retarget-clips", "a1.glb", "b2.glb"] and writes is False, "a dry run takes no snapshot"
     argv, writes = ops.job_argv(ops.JobReq(job="retarget-clips", source="a1.glb", target="b2.glb", commit=True, max=3))
     assert argv[-2:] == ["--commit", "--max=3"] and writes is True
+    argv, writes = ops.job_argv(ops.JobReq(job="update"))
+    assert argv[1:] == ["-m", "conjure.update"] and writes is False, "an update writes no catalog: no snapshot"
+    assert "update" not in ops.JOBS, "not a catalog job: the Assets tab's job list must not offer it"
     for bad in (ops.JobReq(job="rm"), ops.JobReq(job="import-capture", capture="../etc"),
                 ops.JobReq(job="import-capture", capture="nobody"),
                 ops.JobReq(job="retarget-clips", source="a1.glb", target="a1.glb"),

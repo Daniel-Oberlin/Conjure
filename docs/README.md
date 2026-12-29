@@ -61,6 +61,10 @@ split exists so a spec can be trusted: nothing in it is a plan, an intention, or
 - **[specs/worlds-surfaces.md](./specs/worlds-surfaces.md)** — how a **world presents** a space: real
   surfaces as ordinary entities, the base-plus-override styling split, the two immersion axes, the
   director's surface tools, and openings and edges. ([backlog](./backlogs/worlds-surfaces.md))
+- **[specs/install.md](./specs/install.md)** — **installing, updating and copying**: `scripts/bootstrap.sh`
+  and `conjure.install` on a new machine, `uv.lock`, `conjure.update` (follows `main`), the numbered data
+  migrations run at the world server's start behind a snapshot, `settings.local.json`, and `conjure.data`
+  export/import of the library and worlds to any folder or `host:path`. Linux first, macOS best effort.
 - **[specs/ops.md](./specs/ops.md)** — the **ops dashboard** (`python -m conjure.ops`): services and
   profiles, the mprocs import, the argparse-driven profile form, PTY terminals in the browser, the status
   endpoints it reads, token access, and the Assets tab: the whole catalog, previewed (clips on stick figures or

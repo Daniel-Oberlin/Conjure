@@ -254,3 +254,31 @@ def test_a_secret_never_enters_settings_json(tmp_path, monkeypatch):
     config.save_preference("pose_tau", 0.25, tmp_path)    # …and any already there is stripped on write
     prefs = json.loads((tmp_path / "settings.json").read_text())["preferences"]
     assert sorted(prefs) == ["foveation", "pose_tau"]
+
+
+# --- settings.local.json: this machine's overrides (docs/specs/install.md §5) ---------------------------
+
+def test_local_settings_override_the_shared_file_and_merge_preferences(tmp_path):
+    from conjure import config as C
+    (tmp_path / "settings.json").write_text(json.dumps(
+        {"data_dir": "/shared", "default_user": "daniel", "preferences": {"a": 1, "b": 2}}))
+    (tmp_path / "settings.local.json").write_text(json.dumps({"data_dir": "/here", "preferences": {"b": 3}}))
+    s = C.load_settings(tmp_path)
+    assert s["data_dir"] == "/here" and s["default_user"] == "daniel"
+    assert s["preferences"] == {"a": 1, "b": 3}
+
+
+def test_saving_a_preference_never_copies_local_overrides_into_the_shared_file(tmp_path):
+    from conjure import config as C
+    (tmp_path / "settings.json").write_text(json.dumps({"preferences": {}}))
+    (tmp_path / "settings.local.json").write_text(json.dumps({"data_dir": "/here"}))
+    C.save_preference("pose_tau", 0.25, config_dir=tmp_path)
+    shared = json.loads((tmp_path / "settings.json").read_text())
+    assert "data_dir" not in shared and shared["preferences"] == {"pose_tau": 0.25}
+
+
+def test_a_broken_local_file_is_ignored(tmp_path):
+    from conjure import config as C
+    (tmp_path / "settings.json").write_text(json.dumps({"default_user": "daniel"}))
+    (tmp_path / "settings.local.json").write_text("{not json")
+    assert C.load_settings(tmp_path) == {"default_user": "daniel"}

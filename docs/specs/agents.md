@@ -1596,8 +1596,8 @@ the vocabulary is remembered for the life of the server, not the connection
 **Order-independent, lazy binding.** No handshake. Discovery is static URLs, one per downstream hop:
 clients → `agent_url` → agent server → (MCP) → world server → `world_url` → headsets.
 
-- The **world server** boots standalone: settings template, home migration, catalog, one-time on-disk
-  relocations, then `_boot_world`.
+- The **world server** boots standalone: settings template, home migration, a snapshot if anything is
+  pending, catalog, the numbered data migrations (`conjure/migrations.py`, install.md §4), then `_boot_world`.
 - The **agent server** opens its `Shell.session` (spawning the agent's MCP server) and then subscribes
   to the world server, reconnecting with backoff. The lifespan waits for the shell to be ready and
   re-raises a startup failure (no keys, bad agent def).

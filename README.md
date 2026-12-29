@@ -91,13 +91,17 @@ python scripts/send_patch.py examples/patches/add_cube.json   # a cube appears l
 **Full voice experience:**
 
 ```bash
-./scripts/setup.sh                      # system deps + venv + voice extras + .env
+scripts/bootstrap.sh --system           # uv + locked packages + system deps + .env (docs/specs/install.md)
 #   then edit .env with your keys (see below), and:
 python -m conjure.doctor                # confirm prerequisites are green
 python -m conjure                       # terminal 1: world server
 conjure-agent                           # terminal 2: agent server (holds the director + keys)
 python -m conjure.voice                 # terminal 3: voice loop (use earbuds — see note)
 ```
+
+Update later with `.venv/bin/python -m conjure.update` (follows `main`; or the ops overview's Code card).
+Copy your library and worlds to another machine with `python -m conjure.data export <folder or host:path>`
+and `import` there; copying is optional.
 
 Or run all of it from one browser tab: **`python -m conjure.ops`** — a dashboard that starts/stops the
 servers under named profiles, opens CLIs and shells as terminals, shows who's connected and what's

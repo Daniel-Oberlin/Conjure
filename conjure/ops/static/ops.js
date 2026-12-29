@@ -204,6 +204,21 @@ function renderOverview() {
       </div></div>`);
   }
 
+  // this machine's code against origin/main (install.md §4)
+  if (CODE) {
+    const c = CODE, onMain = c.branch === c.follows;
+    const line = c.error ? `<span class="warn">cannot reach origin: ${esc(c.error)}</span>`
+      : !onMain ? `on <span class="mono">${esc(c.branch)}</span>: update follows ${esc(c.follows)} only`
+      : c.behind ? `<span class="warn">${c.behind} new commit${c.behind > 1 ? "s" : ""}</span> on origin/${esc(c.follows)}`
+      : `up to date with origin/${esc(c.follows)}`;
+    const can = onMain && c.behind > 0 && !c.dirty && !c.ahead && !c.error;
+    cards.push(`<div class="card"><h3><span class="dot ${c.error ? "warn" : can ? "warn" : "ok"}"></span>Code<span class="right">
+        <button class="small ghost" data-code-check title="fetch origin and compare">check</button>
+        <button class="small ${can ? "primary" : ""}" data-code-update ${can ? "" : "disabled"} title="python -m conjure.update in a terminal tab: pull, reinstall what changed, say what to restart">update…</button></span></h3>
+      <div class="mono">${esc(c.branch)} @ ${esc(c.commit)}${c.dirty ? ' <span class="warn">· local changes</span>' : ""}${onMain && c.ahead ? ` <span class="warn">· ${c.ahead} not on origin</span>` : ""}</div>
+      <div class="sub">${line}</div></div>`);
+  }
+
   // processes
   const pr = S.procs.map((p) => `<tr><td><span class="dot ${p.running ? "ok" : p.exit_code ? "bad" : ""}"></span> <a href="#" data-tab="${esc(p.id)}" style="color:inherit">${esc(p.title)}</a></td><td class="mono">${p.running ? "up " + upFor(p.started) : "exit " + p.exit_code}</td><td class="mono sub">${esc(p.command)}</td></tr>`).join("");
   cards.push(`<div class="card wide"><h3>Processes<span class="right">${S.procs.filter((p) => p.running).length} running</span></h3>${pr ? `<table>${pr}</table>` : '<div class="down">nothing started yet — press ▶ on a profile</div>'}</div>`);
@@ -247,6 +262,22 @@ function connectTerm(t) {
   ws.onclose = (ev) => { if (t.ws === ws && terms.has(t.id) && ev.code !== 4404) setTimeout(() => terms.has(t.id) && connectTerm(t), 1500); };
   t.ws = ws;
 }
+// ------------------------------------------------------------------ code / update (install.md §4)
+let CODE = null;
+const refreshCode = (fetch = true) => api("GET", `/api/update?fetch=${fetch}`).then((r) => { CODE = r; renderOverview(); }).catch(() => {});
+document.addEventListener("click", async (e) => {
+  if (e.target.closest("[data-code-check]")) { e.preventDefault(); e.target.disabled = true; await refreshCode(true); return; }
+  const b = e.target.closest("[data-code-update]");
+  if (!b) return;
+  e.preventDefault();
+  if (!confirm(`Update this machine to origin/${CODE.follows}?\n\nIt pulls ${CODE.behind} commit(s), reinstalls packages if their lock changed, and says which services to restart. Nothing is restarted for you.`)) return;
+  b.disabled = true;
+  try {
+    const r = await api("POST", "/api/jobs", { job: "update" });
+    setTimeout(() => window.showTab?.(r.proc.id), 200);
+  } catch (err) { alert(err.message); }
+});
+
 // ------------------------------------------------------------------ API keys (spec §9)
 let KEYSTAT = null;
 const refreshKeys = () => api("GET", "/api/keys").then((r) => { KEYSTAT = r; renderOverview(); }).catch(() => {});
@@ -560,6 +591,8 @@ function editService(sn) {
 setInterval(() => { renderTermbars(); }, 1000);
 connectEvents();
 refreshKeys();
+refreshCode(false);                                 // from what is already fetched; "check" fetches
+setInterval(() => refreshCode(true), 30 * 60 * 1000);
 // A link to #assets or #assets/<id> opens the Assets tab — once its module has loaded.
 const openFromHash = () => { if (location.hash.startsWith("#assets")) showTab("assets"); else if (location.hash === "#world") showTab(WORLD_TAB); };
 if (window.OpsAssets) openFromHash(); else document.addEventListener("ops-assets-ready", openFromHash, { once: true });
