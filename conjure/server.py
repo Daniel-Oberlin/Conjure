@@ -3992,6 +3992,7 @@ class AdminUpdateRequest(BaseModel):
     unreject: Optional[str] = None
     share: Optional[str] = None           # grant ownership to this agent scope (library.md §5)
     unshare: Optional[str] = None         # revoke a granted scope (never the creating one)
+    real_person: Optional[bool] = None    # mark (or clear a wrong mark): an avatar of a real person
 
 
 def _share_refused(rec: dict, scope: str) -> Optional[str]:
@@ -4008,9 +4009,15 @@ def _share_refused(rec: dict, scope: str) -> Optional[str]:
 async def admin_asset_update(asset_id: str, req: AdminUpdateRequest) -> dict:
     """Curate one row, whoever owns it. Each field given is set; an empty string clears a text field."""
     rec = _asset_or_404(asset_id)
-    if req.public and _is_real_person(rec):
+    real = _is_real_person(rec) if req.real_person is None else req.real_person
+    if req.public and real:
         return {"ok": False, "error": f"{rec.get('label')!r} is an avatar of a real person. Their consent covers "
                                       "private use only, so it can never be made public."}
+    if req.real_person and req.share and (why := _share_refused({**rec, "attributes": '{"real_person": true}'},
+                                                                req.share.strip())):
+        return {"ok": False, "error": why}
+    if req.real_person is not None and rec.get("kind") != "model":
+        return {"ok": False, "error": "only a model (an avatar) can be marked as a real person"}
     if req.kind is not None and req.kind not in _ADMIN_KINDS:
         return {"ok": False, "error": f"no kind {req.kind!r} (one of {', '.join(_ADMIN_KINDS)})"}
     if req.rating is not None and not 0 <= req.rating <= 5:
@@ -4042,7 +4049,19 @@ async def admin_asset_update(asset_id: str, req: AdminUpdateRequest) -> dict:
         library.grant(asset_id, req.share.strip())
     if req.unshare:
         library.revoke(asset_id, req.unshare)
-    return {"ok": True, "id": asset_id, "owners": library.owners(asset_id)}
+    out: dict = {}
+    if req.real_person is not None and req.real_person != _is_real_person(rec):
+        library.upsert(asset_id, attributes={"real_person": bool(req.real_person)})
+        if req.real_person:
+            # Marking narrows who sees it at once: private, and no share outside the creating user stays.
+            library.upsert(asset_id, public=0)
+            user = (rec.get("scope") or "").split("/", 1)[0]
+            out["revoked"] = [o for o in library.owners(asset_id)
+                              if o != rec.get("scope") and o.split("/", 1)[0] != user]
+            for o in out["revoked"]:
+                library.revoke(asset_id, o)
+        _slog("library", f"{asset_id} {'marked' if req.real_person else 'no longer marked'} a real person (ops)")
+    return {"ok": True, "id": asset_id, "owners": library.owners(asset_id), **out}
 
 
 class AdminBulkRequest(BaseModel):
@@ -5697,17 +5716,42 @@ async def library_import_splat_avatar(req: ImportSplatAvatarRequest) -> dict:
     the ordinary model importer reads like any rigged model (humanoid map, axes, bounds), and the splat
     files are stored beside it, content-addressed, with no catalog rows of their own — they are parts of
     the avatar, named in its `attributes.splat`, and are found and served only through it."""
-    from . import splat_avatar
-    from .importer import plan_import
-
     try:
         files = {name: base64.b64decode(b64) for name, b64 in req.files.items()}
     except (ValueError, TypeError):
         return {"ok": False, "error": "bad base64"}
+    return await asyncio.to_thread(_import_splat_avatar, files, label=req.label, notes=req.notes,
+                                   creator=req.creator, public=req.public, real_person=req.real_person)
+
+
+def _import_splat_avatar(files: dict[str, bytes], *, label: str, notes: Optional[str] = None,
+                         creator: Optional[str] = None, public: bool = True, real_person: bool = False,
+                         scope: Optional[str] = None, dry_run: bool = False, keep_existing: bool = False) -> dict:
+    """The splat avatar import both routes share. `scope` catalogs it for that owner (default: the caller's
+    scope). `keep_existing` (the ops page) leaves an avatar already in the catalog as it is, with its owner
+    and label — except that saying it is a real person still marks it one, and private: that only ever
+    narrows who may see it. A real person's avatar is always private."""
+    from . import splat_avatar
+    from .importer import plan_import
+
     try:
         p = splat_avatar.plan(files)
     except splat_avatar.SplatAvatarError as exc:
         return {"ok": False, "error": str(exc)}
+    asset_id = f"{hashlib.sha256(p['glb']).hexdigest()[:16]}.glb"
+    summary = {"id": asset_id, "label": label, "describe": splat_avatar.describe(p),
+               "variants": {v: d["splats"] for v, d in p["variants"].items()},
+               "height_m": round(p["bbox_max"][1] - p["bbox_min"][1], 3)}
+    existing = library.get(asset_id) if keep_existing else None
+    if existing:
+        out = {"ok": True, **summary, "existing": True, "label": existing.get("label"),
+               "owner": existing.get("scope"), "real_person": _is_real_person(existing)}
+        if real_person and not out["real_person"] and not dry_run:
+            library.upsert(asset_id, attributes={"real_person": True}, public=0)
+            out["real_person"] = out["marked_real_person"] = True
+        return out
+    if dry_run:
+        return {"ok": True, **summary, "dry_run": True}
     stored: dict[str, str] = {}
     for name, data in p["side"].items():
         sid = f"{hashlib.sha256(data).hexdigest()[:16]}{Path(name).suffix.lower()}"
@@ -5715,24 +5759,60 @@ async def library_import_splat_avatar(req: ImportSplatAvatarRequest) -> dict:
         if not path.exists():
             path.write_bytes(data)
         stored[name] = sid
-    model = plan_import(f"{req.label}.glb", p["glb"], {"label": req.label, "creator": req.creator})
+    model = plan_import(f"{label}.glb", p["glb"], {"label": label, "creator": creator})
     if model is None or not model.attributes.get("rigged") or not model.attributes.get("humanoid"):
         return {"ok": False, "error": "the skeleton GLB did not import as a figure"}
     attributes = {**model.attributes, "splat": splat_avatar.splat_attributes(stored, p)}
-    if req.real_person:
+    if real_person:
         attributes["real_person"] = True
-    asset_id = register_asset(p["glb"], kind="model", ext=".glb", label=req.label, attributes=attributes,
-                              creator=req.creator, params={"source": "import", "splat": True})
+    fields: dict = {"scope": scope} if scope else {}
+    asset_id = register_asset(p["glb"], kind="model", ext=".glb", label=label, attributes=attributes,
+                              creator=creator, params={"source": "import", "splat": True}, **fields)
     extra: dict = {}
-    if req.notes:
-        extra["notes"] = req.notes
-    if not req.public or req.real_person:
+    if notes:
+        extra["notes"] = notes
+    if not public or real_person:
         extra["public"] = 0
     if extra:
         library.upsert(asset_id, **extra)
-    _slog("figure", f"splat avatar {req.label!r} → {asset_id}: {splat_avatar.describe(p)}")
-    return {"ok": True, "id": asset_id, "label": req.label, "variants": attributes["splat"]["variants"],
-            "height_m": attributes.get("height_m")}
+    _slog("figure", f"splat avatar {label!r} → {asset_id}: {splat_avatar.describe(p)}")
+    return {"ok": True, **summary, "id": asset_id, "variants": attributes["splat"]["variants"],
+            "height_m": attributes.get("height_m"), "real_person": real_person,
+            "public": bool(public and not real_person)}
+
+
+class AdminSplatImportRequest(BaseModel):
+    owner: str
+    label: str
+    real_person: Optional[bool] = None   # must be answered: no default either way
+    public: bool = True
+    notes: Optional[str] = None
+    creator: Optional[str] = None
+    files: dict[str, str]                # folder filename → base64; files the import does not read are ignored
+    dry_run: bool = False
+
+
+@app.post("/admin/assets/import_splat")
+async def admin_import_splat(req: AdminSplatImportRequest) -> dict:
+    """A splat avatar folder from the ops page (spec ops.md §7.5), for `owner`. Whether it is a real
+    person must be said, yes or no: a real person's avatar is cataloged private and can never be made
+    public or shared outside its user (their consent covers private use only)."""
+    from . import splat_avatar
+    if not _SCOPE_RE.match(req.owner):
+        return {"ok": False, "error": f"{req.owner!r} is not an owner (a user, or user/agents/name)"}
+    if req.real_person is None:
+        return {"ok": False, "error": "say whether this avatar is of a real person"}
+    label = req.label.strip()
+    if not label or len(label) > 200:
+        return {"ok": False, "error": "give it a name (at most 200 characters)"}
+    keep = set(splat_avatar.wanted_files(list(req.files)))
+    try:
+        files = {n: base64.b64decode(b, validate=True) for n, b in req.files.items() if n in keep}
+    except (ValueError, TypeError):
+        return {"ok": False, "error": "bad base64"}
+    return await asyncio.to_thread(_import_splat_avatar, files, label=label, notes=req.notes or None,
+                                   creator=req.creator or None, public=req.public, real_person=req.real_person,
+                                   scope=req.owner, dry_run=req.dry_run, keep_existing=True)
 
 
 # --- procurement: produce/transform an image, return an id; NO scene effect ---------------------

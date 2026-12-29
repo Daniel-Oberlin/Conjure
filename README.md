@@ -210,6 +210,9 @@ python -m conjure.splat_avatar --from pop-os            # list Avatar Studio's f
 python -m conjure.splat_avatar --from pop-os flowy      # pull one over the tailnet and import it
 ```
 
+Or from the ops dashboard: Assets → ＋ add → "choose an avatar folder" (it asks whether the avatar is of a
+real person; a real person's avatar is always private).
+
 `--from` pulls from Avatar Studio's read-only server on pop-os. Avatars of a real person are refused unless
 you add `--real-person-ok`, and are then always imported private.
 

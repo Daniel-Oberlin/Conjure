@@ -483,7 +483,7 @@ for a model or clip the ops page's own rendering, stored by `PUT` with a `rev` (
 catalog changes; thumbnails are cache. `/admin/assets/<id>/clips` is the clips a model can play, from
 `clips_for_model` (its rig signature, what shipped with it, every live clip sharing the signature, which are
 voiced), ranked and filtered by `clip_choice.rank` (ops.md §7.3). The operator's writes (`/admin/assets/<id>/update`, `/delete`,
-`/admin/assets/import`, `/admin/polypizza/import`, `/admin/snapshot`, `/admin/gc/sweep`,
+`/admin/assets/import`, `/admin/assets/import_splat`, `/admin/polypizza/import`, `/admin/snapshot`, `/admin/gc/sweep`,
 `/admin/assets/<id>/retarget`, `/admin/retargets/remove`, `/admin/live`) act on any owner's
 row and are specified in ops.md §7.5–7.6; every destructive or bulk one copies the catalog first with
 `AssetLibrary.snapshot` (SQLite's backup API) into `snapshots/`.

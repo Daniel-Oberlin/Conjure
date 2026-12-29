@@ -185,7 +185,7 @@ def test_world_writes_are_forwarded_by_name_and_bounded(tmp_path):
         app.state.proxy = httpx.AsyncClient(transport=httpx.MockTransport(upstream))
         assert c.post("/api/world/admin/assets/a.glb/update", json={}).status_code == 401
         for ok in ("admin/assets/a.glb/update", "admin/assets/a.glb/delete", "admin/gc", "admin/gc/sweep",
-                   "admin/polypizza/import", "admin/assets/import?filename=x.png&owner=bob",
+                   "admin/polypizza/import", "admin/assets/import?filename=x.png&owner=bob", "admin/assets/import_splat",
                    "admin/assets/a.glb/retarget", "admin/retargets/remove", "admin/live",
                    "admin/assets/a.glb/place", "admin/snapshots/restore", "admin/assets/bulk"):
             assert c.post(f"/api/world/{ok}", json={}, headers=auth).status_code == 200, ok

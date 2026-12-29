@@ -337,6 +337,16 @@ html.as-fs-on, html.as-fs-on body { overflow: hidden; }
 .as-drop { display: block; border: 1px dashed var(--faint); border-radius: 8px; padding: 22px; text-align: center; color: var(--dim); cursor: pointer; }
 .as-drop.on, .as-drop:hover { border-color: var(--accent); color: var(--text); }
 .as-upl > div { padding: 3px 0; border-bottom: 1px solid var(--line); }
+.linkish { display: inline; text-decoration: underline; cursor: pointer; color: var(--text); }
+.as-splat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
+.as-splat .as-frow { margin: 6px 0; }
+.as-splat input[data-label] { flex: 1 1 160px; }
+.as-real { border: 1px solid var(--faint); border-radius: 6px; margin: 6px 0; padding: 6px 10px; }
+.as-real legend { color: var(--text); padding: 0 4px; }
+.as-real label { display: flex; align-items: center; gap: 8px; margin: 4px 0; color: var(--text); }
+.as-real input[type="radio"] { width: auto; margin: 0; flex: none; }
+.as-splat.real .as-real { border-color: #e0b05c88; background: #e0b05c0d; }
+.as-splat .ok { color: var(--ok); }
 .as-job { padding: 4px 0; }
 .as-job .as-frow { margin: 4px 0 0 4px; }
 .as-gclist { max-height: 220px; overflow: auto; margin: 6px 0; }

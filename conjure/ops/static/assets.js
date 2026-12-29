@@ -127,7 +127,12 @@ function build() {
   // Files dropped on the results open the add panel with them.
   $("#as-results").addEventListener("dragover", (e) => { if (e.dataTransfer?.types?.includes("Files")) { e.preventDefault(); root.classList.add("drop"); } });
   $("#as-results").addEventListener("dragleave", () => root.classList.remove("drop"));
-  $("#as-results").addEventListener("drop", (e) => { if (!e.dataTransfer?.files?.length) return; e.preventDefault(); root.classList.remove("drop"); showPanel("add", [...e.dataTransfer.files]); });
+  $("#as-results").addEventListener("drop", async (e) => {
+    if (!e.dataTransfer?.files?.length) return;
+    e.preventDefault(); root.classList.remove("drop");
+    const { files, folders } = await splitDrop(e.dataTransfer);
+    showPanel("add", files, folders);
+  });
   $("#as-results").addEventListener("scroll", replan, { passive: true });
   new ResizeObserver(replan).observe($("#as-results"));
 }
@@ -401,6 +406,7 @@ function editForm(d) {
       <label>rating <select name="rating"><option value="0">—</option>${[1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${a.rating === n ? "selected" : ""}>${"★".repeat(n)}</option>`).join("")}</select></label>
       <label class="cb"><input type="checkbox" name="favorite" ${a.favorite ? "checked" : ""}> favorite</label>
       <label class="cb" ${d.real_person ? 'title="a real person: never public"' : ""}><input type="checkbox" name="public" ${a.public ? "checked" : ""} ${d.real_person ? "disabled" : ""}> public</label>
+      ${a.kind === "model" ? `<label class="cb" title="an avatar of a real person: private use only, never public, shared only within its user"><input type="checkbox" name="real_person" ${d.real_person ? "checked" : ""}> a real person</label>` : ""}
     </div>
     <div class="as-frow"><span class="sub">aliases</span> ${chips(d.aliases, "alias") || '<span class="sub">none</span>'}
       <input name="default_for" placeholder="pin an alias: “dog” → this" class="grow"></div>
@@ -416,6 +422,10 @@ function editForm(d) {
   const form = $("form", box), msg = $("[data-msg]", box);
   $("[data-x]", box).onclick = () => { box.innerHTML = ""; box.dataset.open = ""; };
   form.elements.label.focus();
+  form.elements.real_person?.addEventListener("change", (e) => {       // a real person is never public
+    const pub = form.elements.public;
+    pub.disabled = e.target.checked; if (e.target.checked) pub.checked = false; else pub.checked = !!a.public;
+  });
   const send = async (body, done) => {
     msg.textContent = "saving…";
     try { await post(W(`admin/assets/${encodeURIComponent(a.id)}/update`), body); msg.textContent = ""; done?.(); await select(a.id, { push: false }); }
@@ -431,12 +441,17 @@ function editForm(d) {
     if (f.kind.value !== a.kind) body.kind = f.kind.value;
     if (+f.rating.value !== (a.rating || 0)) body.rating = +f.rating.value;
     if (f.favorite.checked !== !!a.favorite) body.favorite = f.favorite.checked;
-    if (!d.real_person && f.public.checked !== !!a.public) body.public = f.public.checked;
+    const rp = f.real_person ? f.real_person.checked : !!d.real_person;
+    if (rp !== !!d.real_person) {
+      if (!rp && !confirm(`Clear the real-person mark on “${a.label}”? Only do this if it was marked by mistake: it could then be made public or shared with other users.`)) return;
+      body.real_person = rp;
+    }
+    if (!rp && f.public.checked !== !!a.public) body.public = f.public.checked;
     if (f.default_for.value.trim()) body.default_for = f.default_for.value.trim();
     if (f.reject_for.value.trim()) body.reject_for = f.reject_for.value.trim();
     if (f.share.value.trim()) body.share = f.share.value.trim();
     if (!Object.keys(body).length) { msg.textContent = "nothing changed"; return; }
-    send(body, () => refreshRow(a.id, { label: body.label ?? a.label, kind: body.kind ?? a.kind, favorite: body.favorite ?? a.favorite, public: body.public ?? a.public }));
+    send(body, () => refreshRow(a.id, { label: body.label ?? a.label, kind: body.kind ?? a.kind, favorite: body.favorite ?? a.favorite, public: body.real_person ? 0 : body.public ?? a.public }));
   };
 }
 let editAgain = null;                                      // reopen the form after removing an alias from it
@@ -878,13 +893,132 @@ function panelShell(title, body) {
   $("#as-detail [data-close]").onclick = () => { st.panel = ""; $("#as-detail").innerHTML = `<div class="as-empty">Pick an asset to see it in full.</div>`; };
   return $("#as-detail");
 }
-async function showPanel(which, files) {
+async function showPanel(which, files, folders) {
   st.panel = which;
-  if (which === "add") return addPanel(files);
+  if (which === "add") return addPanel(files, folders);
   if (which === "tools") return toolsPanel();
 }
 
-async function addPanel(files = []) {
+// ---- a splat avatar folder (spec §7.5): avatar.ply + skin.bin + skeleton.json, optional 80k / 40k variants.
+// Everything else in the folder (clips, meshes, renders) stays behind, as with `python -m conjure.splat_avatar`.
+const SPLAT_FILES = ["skeleton.json", "avatar.ply", "skin.bin", "avatar_80k.ply", "skin_80k.bin", "avatar_40k.ply", "skin_40k.bin"];
+
+// What was dropped: plain files, and folders (their top level only). The entries must be taken before the
+// first await: the browser empties the DataTransfer when the drop handler yields.
+async function splitDrop(dt) {
+  const entries = [...(dt.items || [])].map((i) => i.webkitGetAsEntry?.()).filter(Boolean);
+  if (!entries.length) return { files: [...dt.files], folders: [] };
+  const asFile = (en) => new Promise((ok, no) => en.file(ok, no));
+  const files = [], folders = [];
+  for (const en of entries) {
+    if (en.isFile) { files.push(await asFile(en)); continue; }
+    if (!en.isDirectory) continue;
+    const reader = en.createReader(), kids = [];
+    for (;;) {
+      const batch = await new Promise((ok, no) => reader.readEntries(ok, no));
+      if (!batch.length) break;
+      kids.push(...batch);
+    }
+    folders.push({ name: en.name, files: await Promise.all(kids.filter((k) => k.isFile).map(asFile)) });
+  }
+  return { files, folders };
+}
+
+// A chosen folder (<input webkitdirectory>) arrives as files with paths "folder/name": keep the top level.
+function folderFromInput(list) {
+  const top = list.filter((f) => (f.webkitRelativePath || "").split("/").length === 2);
+  return { name: (top[0]?.webkitRelativePath || "folder/").split("/")[0], files: top };
+}
+
+const b64 = (file) => new Promise((ok, no) => {
+  const r = new FileReader();
+  r.onload = () => ok(String(r.result).replace(/^data:[^,]*,/, ""));
+  r.onerror = () => no(r.error || new Error("could not read " + file.name));
+  r.readAsDataURL(file);
+});
+
+async function splatCard(host, folder) {
+  const files = folder.files.filter((f) => SPLAT_FILES.includes(f.name));
+  const card = document.createElement("div");
+  card.className = "as-splat";
+  host.prepend(card);
+  if (!files.some((f) => f.name === "skeleton.json")) {
+    card.innerHTML = `<div><span class="tag bad">not an avatar</span> <span class="mono">${esc(folder.name)}/</span>
+      <span class="sub">no skeleton.json at its top. A splat avatar folder holds avatar.ply, skin.bin and skeleton.json.</span></div>`;
+    return;
+  }
+  const total = files.reduce((n, f) => n + f.size, 0);
+  card.innerHTML = `<div class="as-frow"><span class="tag">splat avatar</span> <span class="mono">${esc(folder.name)}/</span>
+      <span class="sub">${files.length} files, ${fmtBytes(total)}: ${files.map((f) => esc(f.name)).join(", ")}</span></div>
+    <div class="as-frow"><span class="sub">name</span> <input data-label value="${esc(folder.name)}" maxlength="200"></div>
+    <div class="as-frow"><span class="sub">owner</span> ${await ownerSelect()}</div>
+    <fieldset class="as-real"><legend>Is this an avatar of a real person?</legend>
+      <label><input type="radio" name="rp" value="no"> No: AI-generated or made up</label>
+      <label><input type="radio" name="rp" value="yes"> Yes: a real person</label>
+      <div class="sub" data-rpnote>Answer this to import. A real person's avatar is private use only: it is
+        cataloged private, never placed in a public world, never made public, and shared only within your own user.</div>
+    </fieldset>
+    <div class="as-frow"><label class="cb"><input type="checkbox" data-public checked> public</label> <span class="sub">(this agent, for every user, can use it)</span></div>
+    <div class="as-frow"><span class="sub">notes</span> <input data-notes placeholder="optional" style="flex:1"></div>
+    <div class="as-frow"><button class="small" data-check>check</button>
+      <button class="primary small" data-go disabled>import</button><span class="sub" data-msg></span></div>`;
+  // Each card's radios are one group of their own: two avatars dropped together must not share an answer.
+  const radios = [...card.querySelectorAll('input[type="radio"]')];
+  const group = "rp-" + Math.random().toString(36).slice(2);
+  radios.forEach((r) => (r.name = group));
+  const pub = $("[data-public]", card), go = $("[data-go]", card), msg = $("[data-msg]", card);
+  const answer = () => radios.find((r) => r.checked)?.value;
+  radios.forEach((r) => r.addEventListener("change", () => {
+    const real = answer() === "yes";
+    pub.disabled = real; if (real) pub.checked = false;
+    card.classList.toggle("real", real);
+    go.disabled = false;
+  }));
+  let encoded = null;
+  const body = async (dry) => {
+    encoded ||= Object.fromEntries(await Promise.all(files.map(async (f) => [f.name, await b64(f)])));
+    const a = answer();
+    return { owner: $("[data-owner]", card).value, label: $("[data-label]", card).value.trim(),
+      real_person: a == null ? null : a === "yes", public: pub.checked, notes: $("[data-notes]", card).value.trim(),
+      files: encoded, dry_run: dry };
+  };
+  const say = (html, cls = "sub") => { msg.className = cls; msg.innerHTML = html; };
+  const busy = (on) => { card.querySelectorAll("button").forEach((b) => (b.disabled = on || (b === go && !answer()))); };
+  $("[data-check]", card).onclick = async () => {
+    busy(true); say("reading and checking…");
+    try {
+      const b = await body(true);
+      if (b.real_person == null) b.real_person = false;      // the check reads the files; the answer matters only to import
+      const r = await post(W("admin/assets/import_splat"), b);
+      say(r.existing ? `already in the library as <a href="#assets/${esc(r.id)}">${esc(r.label)}</a>, owned by ${esc(r.owner)}${r.real_person ? " (a real person)" : ""}`
+        : `fine: ${esc(r.describe)}`, r.existing ? "sub" : "ok");
+    } catch (err) { say(esc(err.message), "err"); }
+    busy(false);
+  };
+  go.onclick = async () => {
+    if (!answer()) return say("say whether this is a real person first", "err");
+    busy(true); say(`sending ${fmtBytes(total)}…`);
+    try {
+      const b = await body(false);
+      localStorage.setItem(OWNER_KEY, b.owner);
+      const r = await post(W("admin/assets/import_splat"), b);
+      const link = `<a href="#assets/${esc(r.id)}">${esc(r.label)}</a>`;
+      if (r.existing) {
+        say(r.marked_real_person ? `already in the library as ${link} (owned by ${esc(r.owner)}); now marked a real person, and private`
+          : `already in the library as ${link}, owned by ${esc(r.owner)}: left as it is`, "sub");
+      } else {
+        say(`imported as ${link} for ${esc(b.owner)}: ${esc(r.describe)}${r.real_person ? ", private (a real person)" : r.public ? "" : ", private"}`, "ok");
+        ownerCache = null; if (st.source !== "pp") load(false);
+      }
+      card.querySelectorAll("input, select").forEach((i) => (i.disabled = true));
+      card.querySelectorAll("button").forEach((x) => (x.disabled = true));
+      return;
+    } catch (err) { say(esc(err.message), "err"); }
+    busy(false);
+  };
+}
+
+async function addPanel(files = [], folders = []) {
   const el = panelShell("Add to the library", `<div class="as-form">
     <div class="as-frow"><span class="sub">owner</span> ${await ownerSelect()}
       <span class="sub">as</span> <select data-kind><option value="">what the file is</option>${["image", "photo", "skybox", "grounded_skybox", "stereo"].map((k) => `<option>${k}</option>`).join("")}</select></div>
@@ -892,7 +1026,9 @@ async function addPanel(files = []) {
       <input type="file" multiple hidden data-files></label>
     <div class="sub">Images, photos, skyboxes, models (GLB), clips and audio, sniffed by the same importer as
       <span class="mono">/library/import</span>. Bytes already in the library stay as they are, with their owner and label.
-      A splat avatar is a folder and is imported with <span class="mono">python -m conjure.splat_avatar</span>, not here.</div>
+      A splat avatar is a folder: drop the folder here, or
+      <label class="linkish">choose an avatar folder<input type="file" webkitdirectory hidden data-folder></label>.</div>
+    <div data-splats></div>
     <div data-out class="as-upl"></div></div>`);
   const out = $("[data-out]", el), zone = $("[data-zone]", el);
   const go = async (list) => {
@@ -916,8 +1052,16 @@ async function addPanel(files = []) {
   };
   zone.addEventListener("dragover", (e) => { e.preventDefault(); zone.classList.add("on"); });
   zone.addEventListener("dragleave", () => zone.classList.remove("on"));
-  zone.addEventListener("drop", (e) => { e.preventDefault(); zone.classList.remove("on"); go([...e.dataTransfer.files]); });
+  const splats = $("[data-splats]", el);
+  const avatars = (list) => list.forEach((f) => splatCard(splats, f));
+  zone.addEventListener("drop", async (e) => {
+    e.preventDefault(); zone.classList.remove("on");
+    const d = await splitDrop(e.dataTransfer);
+    avatars(d.folders); if (d.files.length) go(d.files);
+  });
   $("[data-files]", el).onchange = (e) => { go([...e.target.files]); e.target.value = ""; };
+  $("[data-folder]", el).onchange = (e) => { avatars([folderFromInput([...e.target.files])]); e.target.value = ""; };
+  avatars(folders);
   if (files.length) go(files);
 }
 

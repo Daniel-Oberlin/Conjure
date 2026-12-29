@@ -382,6 +382,10 @@ field again:
   4 models picked with a click, a Cmd-click and a Shift-click, tagged and untagged, delete planned.
 - **A real person's avatar can never be made public from here.** The checkbox is disabled, and the server
   refuses `public: true` for any row with `attributes.real_person`.
+- **Marking a real person** (✎ edit → "a real person", models only): `update {real_person: true}` sets the
+  flag, makes the row private and revokes every share outside the creating user (listed as `revoked`).
+  Clearing it (`false`) is for a mark made by mistake and asks first, since the avatar could then be made
+  public or shared with other users.
 - A rejection's other end is a query, not an asset, so the detail lists `rejects` apart from the links.
 - **Stale retargets** (`GET admin/retargets`, ⚙ tools): retargeted clips the room never reuses, because
   they were made by an older converter (its lookup asks for the current `RETARGET_REV`), have no rig
@@ -398,8 +402,20 @@ field again:
   (images, photos, skyboxes, stereo pairs, GLB models and clips, audio). The owner is picked from the
   catalog's owners and remembered. Bytes already in the catalog are the same row (content addressing) and
   are left as they are, with their owner and label: importing never re-owns a row. New visual rows are
-  embedded and captioned in the background, so the upload returns as soon as the row exists. A splat avatar
-  is a folder, imported with `python -m conjure.splat_avatar`, not here.
+  embedded and captioned in the background, so the upload returns as soon as the row exists.
+- **A splat avatar folder** (＋ add → "choose an avatar folder", or drop the folder on the results or the
+  drop zone): the page keeps the folder's top-level `skeleton.json`, `avatar[_80k|_40k].ply` and
+  `skin[_80k|_40k].bin` and leaves the rest (clips, meshes, renders) behind, as the CLI does. A card per
+  folder takes a name (default: the folder's), an owner, notes, public, and **"Is this an avatar of a real
+  person?"**, which has no default: import stays disabled until it is answered, and the server refuses a
+  request without it. **check** reads the files and answers with height and splat counts, writing nothing.
+  The files go as base64 JSON to `POST admin/assets/import_splat {owner, label, real_person, public, notes,
+  files, dry_run}` (up to 256 MB at ops; a full avatar with both reduced variants is about 25 MB), which runs
+  the import `/library/import_splat_avatar` runs (`_import_splat_avatar`), for that owner. A real person's
+  avatar is cataloged private whatever public says. An avatar already in the catalog (the same skeleton
+  GLB) is left as it is, with its owner and label, except that answering "yes" marks it a real person and
+  private: that only narrows it. Measured in the sandbox: a 7-file, 24.5 MB folder picked through the
+  folder chooser, checked and imported as a rigged figure with 3 variants in a few seconds.
 - **The Poly Pizza collection** (`CONJURE_POLY_PIZZA_DIR`, 276 models today) is a second source: the
   **Poly Pizza** button lists it, filtered to "not imported" or "in the library". Each model previews on the
   turntable straight from the folder or its pack zip, and its card thumbnail is drawn but not stored (there

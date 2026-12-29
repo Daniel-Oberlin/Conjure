@@ -48,6 +48,7 @@ WORLD_WRITES = [
     (re.compile(r"^admin/gc(/sweep)?$"), 4 << 10),
     (re.compile(r"^admin/polypizza/import$"), 4 << 10),
     (re.compile(r"^admin/assets/import$"), 512 << 20),       # one file per request; a figure GLB is ~100 MB
+    (re.compile(r"^admin/assets/import_splat$"), 256 << 20), # a splat avatar folder as base64 JSON (~40 MB)
 ]
 PASS_HEADERS = {"content-type", "content-length", "content-range", "accept-ranges", "cache-control", "etag",
                 "last-modified"}

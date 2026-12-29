@@ -1248,7 +1248,9 @@ The GLB:
   `/figure/clip` refuses every clip. The client hides the mesh.
 
 **Import:** `python -m conjure.splat_avatar <folder> --label "…"` (`--private`, `--notes`, `--creator`,
-`--dry-run`) posts the folder to `POST /library/import_splat_avatar`. Clips, meshes and verify renders in
+`--dry-run`) posts the folder to `POST /library/import_splat_avatar`. The ops Assets tab imports a folder
+too (ops.md §7.6, `POST /admin/assets/import_splat`), for a chosen owner, and must be told whether it is a
+real person. Clips, meshes and verify renders in
 the folder are not read. `--from pop-os [name ...]` pulls instead from Avatar Studio's allow-list server
 on the tailnet (`STUDIO_SOURCES`, overridable with `CONJURE_AVATAR_STUDIO_URL`): `GET /avatars.json`
 lists the finished avatars as `[{name, lods, real_person, stage}]`, and `GET /export/<name>/<file>`

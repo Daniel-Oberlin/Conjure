@@ -267,3 +267,82 @@ def test_studio_url_takes_a_url_a_name_or_the_env(monkeypatch):
     monkeypatch.delenv("CONJURE_AVATAR_STUDIO_URL")
     with pytest.raises(sa.SplatAvatarError, match="unknown source"):
         sa.studio_url("nowhere")
+
+
+# ---------------------------------------------------------------------------- the ops page (admin route)
+
+
+def _admin(client, files, **extra):
+    body = {"owner": "dan/agents/builder", "label": "Ava",
+            "files": {n: base64.b64encode(b).decode() for n, b in files.items()}, **extra}
+    return client.post("/admin/assets/import_splat", json=body).json()
+
+
+def test_admin_import_needs_the_real_person_question_answered(srv, client):
+    out = _admin(client, _folder())
+    assert out["ok"] is False and "real person" in out["error"]
+    assert srv.library.get(_admin(client, _folder(), real_person=False, dry_run=True)["id"]) is None
+
+
+def test_admin_import_catalogs_it_for_the_owner_and_ignores_other_files(srv, client):
+    files = {**_folder(), "catwalk.anim.bin": b"junk", "mesh_fine.bin": b"junk"}
+    dry = _admin(client, files, real_person=False, dry_run=True)
+    assert dry["ok"] and dry["dry_run"] and dry["variants"] == {"full": dry["variants"]["full"]}
+    assert srv.library.get(dry["id"]) is None, "a dry run writes nothing"
+    out = _admin(client, files, real_person=False)
+    assert out["ok"] and out["id"] == dry["id"] and out["public"] is True
+    row = srv.library.get(out["id"])
+    assert row["scope"] == "dan/agents/builder" and row["label"] == "Ava" and row["public"] == 1
+    assert "real_person" not in json.loads(row["attributes"])
+
+
+def test_admin_import_of_a_real_person_is_private_whatever_public_says(srv, client):
+    out = _admin(client, _folder(), real_person=True, public=True)
+    assert out["ok"] and out["real_person"] and out["public"] is False
+    row = srv.library.get(out["id"])
+    assert row["public"] == 0 and json.loads(row["attributes"])["real_person"] is True
+    r = client.post(f"/admin/assets/{out['id']}/update", json={"public": True}).json()
+    assert r["ok"] is False and srv.library.get(out["id"])["public"] == 0
+
+
+def test_admin_import_leaves_an_existing_avatar_alone_but_can_mark_it_a_real_person(srv, client):
+    first = _admin(client, _folder(), real_person=False, label="First")
+    again = _admin(client, _folder(), real_person=False, label="Second", owner="eve/agents/x")
+    assert again["existing"] and again["label"] == "First" and again["owner"] == "dan/agents/builder"
+    assert srv.library.get(first["id"])["scope"] == "dan/agents/builder"
+    marked = _admin(client, _folder(), real_person=True, label="Third")
+    assert marked["existing"] and marked["marked_real_person"]
+    row = srv.library.get(first["id"])
+    assert row["public"] == 0 and json.loads(row["attributes"])["real_person"] is True
+    assert row["label"] == "First"
+
+
+def test_admin_import_refuses_a_bad_owner_or_name(srv, client):
+    assert "owner" in _admin(client, _folder(), real_person=False, owner="../x")["error"]
+    assert "name" in _admin(client, _folder(), real_person=False, label="  ")["error"]
+
+
+def test_ops_can_mark_an_avatar_a_real_person_and_that_narrows_it(srv, client):
+    out = _admin(client, _folder(), real_person=False)
+    aid = out["id"]
+    srv.library.grant(aid, "dan/agents/other")
+    srv.library.grant(aid, "eve/agents/builder")
+    r = client.post(f"/admin/assets/{aid}/update", json={"real_person": True}).json()
+    assert r["ok"] and r["revoked"] == ["eve/agents/builder"]
+    row = srv.library.get(aid)
+    assert row["public"] == 0 and srv._is_real_person(row)
+    assert "dan/agents/other" in srv.library.owners(aid) and "eve/agents/builder" not in srv.library.owners(aid)
+    assert client.post(f"/admin/assets/{aid}/update", json={"public": True}).json()["ok"] is False
+    # cleared by mistake-correction, it can be published again
+    assert client.post(f"/admin/assets/{aid}/update", json={"real_person": False}).json()["ok"]
+    assert not srv._is_real_person(srv.library.get(aid))
+    assert client.post(f"/admin/assets/{aid}/update", json={"public": True}).json()["ok"]
+
+
+def test_marking_refuses_public_in_the_same_breath_and_non_models(srv, client):
+    aid = _admin(client, _folder(), real_person=False)["id"]
+    r = client.post(f"/admin/assets/{aid}/update", json={"real_person": True, "public": True}).json()
+    assert r["ok"] is False and not srv._is_real_person(srv.library.get(aid))
+    srv.library.upsert("x.png", kind="image", scope="dan/agents/builder", source="cache://x.png", filename="x.png")
+    r = client.post("/admin/assets/x.png/update", json={"real_person": True}).json()
+    assert r["ok"] is False and "model" in r["error"]

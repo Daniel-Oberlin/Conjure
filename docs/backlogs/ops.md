@@ -31,6 +31,13 @@ again), then hard-reload the page (Cmd-Shift-R) and the headset's page.
 12. **Search as the director** (the select beside the search box → "as daniel/agents/builder would"): type a
     request; check the tier and the stage tags match what the agent actually does.
 13. **Compare clips** (a mesh figure's clip bar → ⇆ compare…): two clips side by side; pause and scrub move both.
+14. **Splat avatar folder** (＋ add → "choose an avatar folder", then also try dragging a folder onto the
+    results grid): the card lists only the avatar files; **check**; the real-person question must be answered
+    before **import**; "yes" greys out public. Importing a folder that is already in the library says so and
+    changes nothing (unless you answer "yes"). Use an AI-generated folder (e.g. splat-lab `lingerie`, which
+    is already in the library, so it shows the "already there" path).
+15. **Mark a real person** (a model's ✎ → "a real person"): ticking it greys out public; after save the
+    detail shows the real-person banner and private. Unticking asks first.
 
 ---
 
@@ -50,8 +57,6 @@ Assets tab, spec §7. Decided with Daniel on 2026-12-27:
 Left from them:
 
 - Edit links (a figure's shipped clips, voices) by hand. Sharing (owners) is built.
-- A splat avatar folder from the browser (today `python -m conjure.splat_avatar`; it is several files and
-  a `real_person` choice).
 
 ### Phase 4 — later
 
