@@ -7,7 +7,11 @@ What is not built yet in the ops dashboard. The current state is [`docs/specs/op
 ## Waiting for Daniel to test (built unattended, 2026-12-28)
 
 Verified in the sandbox (a copy of the data, headless Chrome) and by the suites, not yet by a person on the
-live setup. Hard-reload ops first (Cmd-Shift-R). Strike an item when it has been tried.
+live setup. Strike an item when it has been tried.
+
+**Before you start:** the live ops (:8070) and world server (:8080) are running code from before most of
+this. Restart ops (it brings back nothing on its own: start world, agent, voice daniel-headset and log
+again), then hard-reload the page (Cmd-Shift-R) and the headset's page.
 
 1. **API keys** (overview card → manage…): the card shows set / last four; **test** one saved key; if you
    replace one, the "restart them" button. Check `.env` becomes owner-only after a save (`ls -l .env`).
