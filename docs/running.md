@@ -31,7 +31,8 @@ data migrations, is [specs/install.md](./specs/install.md).
 `scripts/bootstrap.sh` installs uv if missing, makes `.venv` from `uv.lock` (Python pinned in
 `.python-version`), then runs `python -m conjure.install`, which is safe to rerun and checks before it acts:
 system packages (apt, dnf, pacman, zypper or Homebrew; `--system` installs them), `uv sync` with this
-machine's extras (`--extras voice,embed,vision,unity,dev`; default `voice,dev`, remembered), `.env`
+machine's extras (`--extras voice,mic,embed,vision,unity,dev`; default `voice,dev`, plus `mic` where PyAudio is already
+installed, remembered), `.env`
 (owner-only), the config folder (`--config-repo URL` clones yours), git hooks, `npm ci`, a Tailscale
 check, and the doctor. `scripts/setup.sh` is now an alias for `bootstrap.sh --system`.
 
@@ -41,7 +42,7 @@ check, and the doctor. `scripts/setup.sh` is now an alias for `bootstrap.sh --sy
 |---|---|
 | **Python packages** | Automatic via `pyproject.toml` — see the extras below. |
 | **Model weights** (Whisper, Kokoro) | Automatic — downloaded from Hugging Face on first run. |
-| **System libraries** (portaudio, espeak-ng) | Not pip-installable → `conjure.install --system` installs them, or do it by hand (below). |
+| **System libraries** (espeak-ng; portaudio + a C compiler for `[mic]`) | Not pip-installable → `conjure.install --system` installs the ones this machine's extras need, or do it by hand (below). |
 | **API keys** | You provide. Listed in `.env.example` and the [README](../README.md); validated by the doctor. |
 | **`adb`** (Quest testing) | `brew install android-platform-tools` — Part 3. |
 | **Node** (JS tests) | Optional. `brew install node`; without it the pre-push hook skips the JS suite. |
@@ -55,6 +56,7 @@ runtime checklist).
 ```bash
 pip install -e .                 # base — world server, MCP, CLI. No ML, no voice.
 pip install -e ".[voice]"        # + local STT/TTS (Whisper, Kokoro) and the voice loop. Pulls torch.
+pip install -e ".[mic]"          # + the host's own mic and speaker (PyAudio). Includes [voice].
 pip install -e ".[embed]"        # + SigLIP embeddings: semantic + image-similarity asset search.
 pip install -e ".[vision]"       # + on-device captioning and pose judging (a local VLM). Includes [embed].
 pip install -e ".[dev]"          # + pytest, pytest-asyncio, respx.
@@ -71,12 +73,18 @@ processor that imports torchvision even when only stills are ever passed. It ena
 and stay off, rather than failing at the first image. The model weights are a separate multi-GB
 download, fetched from Hugging Face on first use.
 
+`[mic]` is separate because headsets are the microphone for `conjure.voice --serve --no-mic`, and PyAudio
+is the one Python package that needs PortAudio and, on Linux, a C compiler (it ships only as source). Ops'
+voice service defaults to `--serve --no-mic` everywhere (browser audio); with `[mic]` it also gets a
+`host-mic` profile. Plain `conjure.voice` without `[mic]` says what to add.
+
 ## Manual system-dependency install
 
-- **macOS:** `brew install portaudio espeak-ng`
-- **Debian/Ubuntu/Raspberry Pi:** `sudo apt-get install portaudio19-dev espeak-ng`
+- **macOS:** `brew install espeak-ng`, plus `portaudio` for `[mic]`
+- **Fedora:** `sudo dnf install espeak-ng`, plus `portaudio-devel gcc` for `[mic]`
+- **Debian/Ubuntu/Raspberry Pi:** `sudo apt-get install espeak-ng`, plus `portaudio19-dev build-essential` for `[mic]`
 
-`portaudio` drives the host microphone/speaker; `espeak-ng` does phonemization for the local TTS.
+`portaudio` drives the host microphone/speaker (`[mic]` only); `espeak-ng` does phonemization for the local TTS.
 
 ## Keys
 
@@ -100,7 +108,7 @@ with fixes:
 Conjure preflight  (stack: STT=whisper, TTS=kokoro, LLM=claude)
 
   ✓ pipecat-ai installed
-  ✓ local audio (pyaudio + portaudio)
+  ✓ local audio (pyaudio + portaudio)      (without [mic]: ✓ no host mic (browser and headset audio…))
   ✓ Whisper backend present (model downloads on first run)
   ✓ Kokoro TTS (model downloads on first run)
   ✓ ANTHROPIC_API_KEY set
@@ -147,7 +155,7 @@ For voice **from the headset** (docs/specs/voice.md §11) run the voice process 
 streams its microphone to it through the world server, and the reply plays in the headset:
 
 ```bash
-python -m conjure.voice --serve            # host mic AND headsets;  --no-mic for headsets only
+python -m conjure.voice --serve            # host mic AND headsets;  --no-mic for browsers and headsets only (ops' default)
 ```
 
 Push-to-talk is the stick press by default (`talk` in `CONJURE_BINDINGS`); alone in the room, set

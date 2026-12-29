@@ -41,10 +41,13 @@ scripts/bootstrap.sh --system                     # + --extras voice,embed,dev -
 `.venv` with the Python pinned in `.python-version` (3.12), and execs `conjure.install` with its arguments.
 `conjure.install` then, each step looking before it acts:
 
-1. **System packages** through apt, dnf, pacman, zypper or Homebrew: PortAudio, espeak-ng, git, rsync,
-   Node. It lists what is missing and the command; `--system` runs it (sudo).
+1. **System packages** through apt, dnf, pacman, zypper or Homebrew, for this machine's extras: git, rsync
+   and Node always, espeak-ng for `voice`, PortAudio and a C compiler for `mic` (PyAudio, the host's own
+   mic, is the only package in the lock built from source on Linux). It lists what is missing and the
+   command; `--system` runs it (sudo).
 2. **Python packages**: `uv sync --locked` with this machine's extras (`voice,dev` unless `--extras` says
-   otherwise, then whatever it chose last time). On a `.venv` that pip made (every install before the
+   otherwise, then whatever it chose last time; `mic` is added to that default where PyAudio is already
+   installed, so a machine using its host mic keeps it). On a `.venv` that pip made (every install before the
    lock), it adds `--inexact`, so packages installed there by hand (mlx on a Mac) are not removed; delete
    `.venv` and rerun for an exact copy of the lock.
 3. **`.env`** from `.env.example` if absent, then made owner-only. Keys go in through the ops Keys card
@@ -180,8 +183,9 @@ Every command runs as `doberlin` unless it says sudo.
    scripts/bootstrap.sh --system --extras voice,embed,dev \
        --config-repo https://github.com/Daniel-Oberlin/conjure-private
    ```
-   `--system` installs PortAudio, espeak-ng, gcc (PyAudio builds from source on Linux), git, rsync and
-   Node through dnf. Add `vision` to the extras for on-device captions, `unity` for capture conversion.
+   `--system` installs what is missing of espeak-ng, git, rsync and Node through dnf (on the Framework:
+   Node and npm). No `mic`: the Framework has no microphone; audio comes from the browser viewing ops or the world,
+   or the headset (ops' voice default is `--serve --no-mic`). Add `vision` to the extras for on-device captions, `unity` for capture conversion.
 4. **Keys**: the ops Keys card (step 6), or push the Mac's `.env` from the Mac (the Mac's Tailscale app
    cannot be an SSH server, so copies go Mac → Framework):
    `scp ~/Desktop/dev/Conjure/.env doberlin@<framework>:Development/conjure/.env`, then `chmod 600` it there.
@@ -198,7 +202,8 @@ Every command runs as `doberlin` unless it says sudo.
    Delete the export folder after: with `--real-person` it holds real people's avatars. The first world
    server start snapshots the data and runs the migrations (§4).
 6. **Run it**: `.venv/bin/python -m conjure.ops --tailnet` (ops on the tailnet's :8070), start the world,
-   agent, voice and log from the page, and `scripts/serve.sh` once for the headset's https :443. The
+   agent, voice and log from the page, and `scripts/serve.sh` once for the world's https :443 on the tailnet: the headset needs it, and so
+   does browser audio from any other machine (a browser grants the mic only to https or localhost). The
    headset's bookmark changes to the Framework's tailnet name.
 7. **Claude Code's memory** for this project is keyed by the checkout's path. Copying
    `~/.claude/projects/-Users-daniel-Desktop-dev-Conjure/memory/` from the Mac to

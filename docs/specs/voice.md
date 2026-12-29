@@ -33,6 +33,8 @@ agents by voice (`conjure open shell`, then `agent <name>`).
 
 Audio runs on the **host**, not through the Quest ([`decisions.md`](../decisions.md) #5 — the
 shared-room-device default).
+The host's own mic and speaker (`LocalAudioTransport`, PyAudio) come only with the `mic` extra
+(install.md §2); without it the voice process runs `--serve --no-mic` and headsets are the only mic (§11).
 
 ```
 transport.input()      mic — LocalAudioTransport, 16 kHz in

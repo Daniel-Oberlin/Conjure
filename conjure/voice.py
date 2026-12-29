@@ -19,7 +19,8 @@ voice shares one conversation with the CLI (and any other client). No LLM/Direct
 
 Audio runs on the host (decision #5's shared-room-device default) — no audio is piped through Quest.
 
-Prerequisites (see docs/running.md): `pip install -e ".[voice]"`, system libs (portaudio/espeak-ng).
+Prerequisites (see docs/running.md): the `voice` extra and espeak-ng; the host mic also needs the `mic` extra
+(PyAudio over PortAudio). Without it, run `--serve --no-mic` for browser and headset audio only.
 Keys live with the agent server, not here.
 
 Usage (three terminals):
@@ -31,6 +32,7 @@ Usage (three terminals):
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import re
 import sys
 import urllib.request
@@ -731,6 +733,11 @@ def main() -> int:
     if args.no_mic and not serve_port:
         print("--no-mic only makes sense with --serve (nothing would be listening).")
         return 1
+    if not args.no_mic and importlib.util.find_spec("pyaudio") is None:
+        print("The host microphone needs PyAudio, which this install left out (the `mic` extra).\n"
+              "Serve browsers and headsets:  python -m conjure.voice --serve --no-mic\n"
+              "or add the host mic:  python -m conjure.install --extras voice,mic,dev --system")
+        return 1
     try:
         asyncio.run(_run(settings, args.user, args.wake_word, corpus, profile, hearing, serve_port,
                          mic=not args.no_mic))
@@ -738,7 +745,7 @@ def main() -> int:
         print("\nStopped.")
     except ImportError as exc:
         print(f"Voice dependencies are missing ({exc}).\n"
-              f"Install them with `./scripts/setup.sh` (see docs/running.md), then re-run.")
+              f"Install them with `python -m conjure.install` (see docs/running.md), then re-run.")
         return 1
     if corpus is not None and corpus.count:
         print(f"⏺  Recorded {corpus.count} clip(s). Label them by editing the `truth` column of "

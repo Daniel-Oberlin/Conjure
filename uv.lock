@@ -558,6 +558,9 @@ embed = [
     { name = "torch", version = "2.14.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'linux'" },
     { name = "transformers" },
 ]
+mic = [
+    { name = "pipecat-ai", extra = ["anthropic", "kokoro", "local", "whisper"] },
+]
 unity = [
     { name = "unitypy" },
 ]
@@ -569,12 +572,13 @@ vision = [
     { name = "transformers" },
 ]
 voice = [
-    { name = "pipecat-ai", extra = ["anthropic", "kokoro", "local", "whisper"] },
+    { name = "pipecat-ai", extra = ["anthropic", "kokoro", "whisper"] },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "conjure", extras = ["embed"], marker = "extra == 'vision'" },
+    { name = "conjure", extras = ["voice"], marker = "extra == 'mic'" },
     { name = "fastapi", specifier = ">=0.110" },
     { name = "google-genai", specifier = ">=1.0" },
     { name = "httpx", specifier = ">=0.27" },
@@ -582,7 +586,8 @@ requires-dist = [
     { name = "mcp", specifier = ">=1.2,<2" },
     { name = "openai", specifier = ">=1.40" },
     { name = "pillow", specifier = ">=10.0" },
-    { name = "pipecat-ai", extras = ["anthropic", "whisper", "kokoro", "silero", "local"], marker = "extra == 'voice'", specifier = ">=1.3.0" },
+    { name = "pipecat-ai", extras = ["anthropic", "whisper", "kokoro", "silero"], marker = "extra == 'voice'", specifier = ">=1.3.0" },
+    { name = "pipecat-ai", extras = ["local"], marker = "extra == 'mic'", specifier = ">=1.3.0" },
     { name = "prompt-toolkit", specifier = ">=3.0" },
     { name = "pydantic", specifier = ">=2.6" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8" },
@@ -599,7 +604,7 @@ requires-dist = [
     { name = "unitypy", marker = "extra == 'unity'", specifier = ">=1.25,<2" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.29" },
 ]
-provides-extras = ["voice", "embed", "vision", "unity", "dev"]
+provides-extras = ["voice", "mic", "embed", "vision", "unity", "dev"]
 
 [[package]]
 name = "cryptography"

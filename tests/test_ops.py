@@ -271,3 +271,18 @@ def test_a_service_cannot_take_the_name_of_one_of_the_pages_own_tabs(tmp_path):
         with pytest.raises(ValueError, match="page's own tabs"):
             s.put_service(name, {"shell": "true"})
     s.put_service("assets2", {"shell": "true"})
+
+
+def test_voice_serves_browser_audio_by_default_and_the_host_mic_is_opt_in(tmp_path, monkeypatch):
+    import conjure.ops.store as store
+    monkeypatch.setattr(store, "_host_mic", lambda: False)
+    s = Store(tmp_path / "cfg" / "ops.json", root=tmp_path)
+    assert s.services["voice"]["profiles"]["default"]["args"] == ["--serve", "--no-mic"]
+    assert "host-mic" not in s.services["voice"]["profiles"]
+    monkeypatch.setattr(store, "_host_mic", lambda: True)
+    s = Store(tmp_path / "cfg2" / "ops.json", root=tmp_path)
+    assert s.services["voice"]["profiles"]["default"]["args"] == ["--serve", "--no-mic"]
+    assert s.services["voice"]["profiles"]["host-mic"]["args"] == ["--serve"]
+    s.put_profile("voice", "mine", {"args": ""})              # an existing ops.json is read, never reseeded
+    again = Store(s.path, root=tmp_path)
+    assert again.services["voice"]["profiles"]["mine"]["args"] == []

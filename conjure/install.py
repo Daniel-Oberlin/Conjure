@@ -28,13 +28,14 @@ def say(mark: str, text: str) -> None:
     print(f"{mark} {text}", flush=True)
 
 
-def step_system(apply: bool) -> bool:
+def step_system(apply: bool, extras: list[str]) -> bool:
     pm = M.package_manager()
     if pm is None:
         hint = "install Homebrew (https://brew.sh)" if M.os_name() == "macos" else "no apt, dnf, pacman or zypper found"
-        say(WARN, f"system packages: {hint}; install PortAudio, espeak-ng, git, rsync and Node yourself")
+        say(WARN, f"system packages: {hint}; install git, rsync and Node yourself, "
+                  f"espeak-ng for voice, PortAudio and a C compiler for mic")
         return True
-    missing = M.missing_packages(pm)
+    missing = M.missing_packages(pm, extras)
     if not missing:
         say(OK, f"system packages ({pm}): all present")
         return True
@@ -152,7 +153,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m conjure.install",
                                  description="Set this machine up for Conjure, or check it again (safe to rerun).")
     ap.add_argument("--extras", help=f"comma-separated: {', '.join(M.EXTRAS)} (default: what this machine "
-                                     f"chose last time, else {','.join(M.DEFAULT_EXTRAS)})")
+                                     f"chose last time, else {','.join(M.DEFAULT_EXTRAS)}, plus mic if "
+                                     f"PyAudio is already installed). mic: the host's own microphone")
     ap.add_argument("--config-repo", help="clone this git repo as the config folder if it is empty "
                                           "(your agents and settings; optional)")
     ap.add_argument("--system", action="store_true", help="install missing system packages (uses sudo)")
@@ -161,13 +163,13 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     state = M.load_state()
     try:
-        extras = M.parse_extras(a.extras) if a.extras is not None else list(state.get("extras") or M.DEFAULT_EXTRAS)
+        extras = M.parse_extras(a.extras) if a.extras is not None else list(state.get("extras") or M.default_extras())
     except ValueError as exc:
         ap.error(str(exc))
     print(f"Conjure install on {M.os_name()} — {M.ROOT}\n")
     if M.os_name() not in ("linux", "macos"):
         say(WARN, "only Linux and macOS are supported")
-    ok = step_system(a.system)
+    ok = step_system(a.system, extras)
     ok = step_python(extras) and ok
     step_env()
     step_config(a.config_repo)

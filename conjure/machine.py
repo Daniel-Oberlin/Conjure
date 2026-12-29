@@ -18,8 +18,9 @@ from typing import Optional
 
 ROOT = Path(__file__).resolve().parent.parent
 #: The optional-dependency groups an install may choose (pyproject.toml). `voice` and `dev` by default:
-#: the voice loop, and the test tools the pre-push hook runs.
-EXTRAS = ("voice", "embed", "vision", "unity", "dev")
+#: the voice loop, and the test tools the pre-push hook runs. `mic` (the host's own microphone and speaker)
+#: is opt-in: headsets are the mic for `voice --serve --no-mic`, and it alone needs PortAudio and a compiler.
+EXTRAS = ("voice", "mic", "embed", "vision", "unity", "dev")
 DEFAULT_EXTRAS = ("voice", "dev")
 #: Update follows this branch only.
 BRANCH = "main"
@@ -50,6 +51,17 @@ def save_state(**fields) -> Path:
     tmp.write_text(json.dumps(data, indent=2) + "\n")
     tmp.replace(path)
     return path
+
+
+def default_extras() -> list[str]:
+    """For a machine with no saved choice: DEFAULT_EXTRAS, plus `mic` when PyAudio is already installed,
+    so the first install or update on a machine that has been using its host mic (installed before `mic`
+    was split out of `voice`) keeps it."""
+    import importlib.util
+    out = list(DEFAULT_EXTRAS)
+    if importlib.util.find_spec("pyaudio") is not None:
+        out.insert(1, "mic")
+    return out
 
 
 def parse_extras(text: str) -> list[str]:
@@ -89,17 +101,28 @@ def os_name() -> str:
     return {"Darwin": "macos", "Linux": "linux"}.get(platform.system(), platform.system().lower())
 
 
-#: System packages by package manager, by their real package names (the check asks for exactly these): the
-#: voice loop's audio (PortAudio) and speech (espeak-ng, which Kokoro uses for phonemes), a C compiler
-#: (PyAudio ships only as source on Linux, so `uv sync` builds it against PortAudio's headers), git, rsync
-#: (conjure.data), Node for the JS tests. Fedora names npm `nodejs-npm`.
+#: System packages by package manager and by what needs them, by their real package names (the check asks
+#: for exactly these). Always: git, rsync (conjure.data), Node for the JS tests. `voice`: espeak-ng, which
+#: Kokoro uses for phonemes. `mic`: PortAudio and a C compiler (PyAudio ships only as source on Linux, so
+#: `uv sync` builds it against PortAudio's headers; on a Mac the compiler is Xcode's). Fedora names npm
+#: `nodejs-npm`.
 SYSTEM_PACKAGES = {
-    "apt": ["portaudio19-dev", "espeak-ng", "build-essential", "git", "rsync", "nodejs", "npm"],
-    "dnf": ["portaudio-devel", "espeak-ng", "gcc", "git", "rsync", "nodejs", "nodejs-npm"],
-    "pacman": ["portaudio", "espeak-ng", "gcc", "git", "rsync", "nodejs", "npm"],
-    "zypper": ["portaudio-devel", "espeak-ng", "gcc", "git", "rsync", "nodejs", "npm"],
-    "brew": ["portaudio", "espeak-ng", "node"],
+    "apt": {"base": ["git", "rsync", "nodejs", "npm"], "voice": ["espeak-ng"],
+            "mic": ["portaudio19-dev", "build-essential"]},
+    "dnf": {"base": ["git", "rsync", "nodejs", "nodejs-npm"], "voice": ["espeak-ng"],
+            "mic": ["portaudio-devel", "gcc"]},
+    "pacman": {"base": ["git", "rsync", "nodejs", "npm"], "voice": ["espeak-ng"], "mic": ["portaudio", "gcc"]},
+    "zypper": {"base": ["git", "rsync", "nodejs", "npm"], "voice": ["espeak-ng"],
+               "mic": ["portaudio-devel", "gcc"]},
+    "brew": {"base": ["node"], "voice": ["espeak-ng"], "mic": ["portaudio"]},
 }
+
+
+def system_packages(pm: str, extras: list[str]) -> list[str]:
+    """The packages `pm` needs for these extras. `mic` includes `voice` (pyproject's `mic` pulls it in)."""
+    groups = ["base", *(["voice"] if "voice" in extras or "mic" in extras else []),
+              *(["mic"] if "mic" in extras else [])]
+    return [p for g in groups for p in SYSTEM_PACKAGES[pm][g]]
 
 
 def package_manager() -> Optional[str]:
@@ -128,10 +151,10 @@ PROVIDES_COMMAND = {"git": "git", "rsync": "rsync", "gcc": "gcc", "build-essenti
                     "node": "node", "npm": "npm", "nodejs-npm": "npm", "espeak-ng": "espeak-ng"}
 
 
-def missing_packages(pm: str) -> list[str]:
-    """The SYSTEM_PACKAGES for `pm` not installed yet: a command-providing one by its command on PATH, the
-    rest (libraries and their headers) by asking the package manager."""
-    want = [p for p in SYSTEM_PACKAGES[pm] if not (p in PROVIDES_COMMAND and shutil.which(PROVIDES_COMMAND[p]))]
+def missing_packages(pm: str, extras: list[str]) -> list[str]:
+    """The system_packages for `pm` and these extras not installed yet: a command-providing one by its
+    command on PATH, the rest (libraries and their headers) by asking the package manager."""
+    want = [p for p in system_packages(pm, extras) if not (p in PROVIDES_COMMAND and shutil.which(PROVIDES_COMMAND[p]))]
     probe = {
         "apt": lambda p: ["dpkg", "-s", p],
         "dnf": lambda p: ["rpm", "-q", p],

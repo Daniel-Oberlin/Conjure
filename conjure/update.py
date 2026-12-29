@@ -138,7 +138,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             print("! uv.lock changed but uv is not installed: run scripts/bootstrap.sh")
             ok = False
         else:
-            extras = list(M.load_state().get("extras") or M.DEFAULT_EXTRAS)
+            extras = list(M.load_state().get("extras") or M.default_extras())
             print(f"→ python packages changed: uv sync ({', '.join(extras)})")
             ok = M.run(M.sync_argv(extras, uv)) == 0 and ok
     else:

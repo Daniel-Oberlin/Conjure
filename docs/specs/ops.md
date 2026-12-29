@@ -35,7 +35,11 @@ profile), and a free-text `note`.
 Built-in services, seeded on first run: `world` (`conjure`), `agent` (`conjure.agent_server`), `voice`
 (`conjure.voice`), `cli` (`conjure.cli`), `serve` (`scripts/serve.sh`), `tunnel` (`scripts/tunnel.sh`),
 `doctor` (`conjure.doctor`), `log` (`tail -F temp/conjure.log`), `shell` (`zsh -i`). All of them,
-built-ins included, can be edited or deleted, and new ones added.
+built-ins included, can be edited or deleted, and new ones added. Voice's `default` profile is `--serve --no-mic`: audio
+comes from whichever browser is viewing (the World tab's hold-T, §8) or a headset, not the server's own
+mic, so it works with the page open on any machine (off this one it needs `scripts/serve.sh`'s https). Where
+the `mic` extra is installed (install.md §2) a `host-mic` profile (`--serve`) is seeded beside it. Seeding
+happens only when `ops.json` does not exist yet; an existing one keeps its profiles.
 
 ## 2. Where the configuration lives
 

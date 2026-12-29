@@ -259,6 +259,26 @@ def test_a_package_counts_as_present_when_its_command_is(monkeypatch):
         asked.append(argv[-1])
         return subprocess.CompletedProcess(argv, 1, b"", b"")
     monkeypatch.setattr(M.subprocess, "run", fake_run)
-    missing = M.missing_packages("dnf")
+    missing = M.missing_packages("dnf", ["voice", "mic", "dev"])
     assert "git" not in missing and "rsync" not in missing and "gcc" in missing and "portaudio-devel" in missing
     assert "git" not in asked, "a package whose command is present is not even asked about"
+
+
+def test_portaudio_and_the_compiler_only_for_the_host_mic():
+    for pm in M.SYSTEM_PACKAGES:
+        plain = M.system_packages(pm, ["voice", "embed", "dev"])
+        assert not any("portaudio" in p for p in plain) and "gcc" not in plain and "build-essential" not in plain
+        assert "espeak-ng" in plain
+        mic = M.system_packages(pm, ["mic", "dev"])               # mic brings voice's espeak-ng along
+        assert any("portaudio" in p for p in mic) and "espeak-ng" in mic
+    assert "espeak-ng" not in M.system_packages("dnf", ["dev"])
+    assert M.system_packages("dnf", ["voice", "dev"]) == ["git", "rsync", "nodejs", "nodejs-npm", "espeak-ng"]
+
+
+def test_a_machine_already_using_its_host_mic_keeps_it_by_default(monkeypatch):
+    import importlib.util
+    real = importlib.util.find_spec
+    monkeypatch.setattr(importlib.util, "find_spec", lambda n, *a: object() if n == "pyaudio" else real(n, *a))
+    assert M.default_extras() == ["voice", "mic", "dev"]
+    monkeypatch.setattr(importlib.util, "find_spec", lambda n, *a: None if n == "pyaudio" else real(n, *a))
+    assert M.default_extras() == ["voice", "dev"]

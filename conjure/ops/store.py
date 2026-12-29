@@ -42,8 +42,12 @@ DEFAULT_SERVICES: dict[str, dict] = {
               "profiles": {"default": {"args": [], "note": "serves :8080"}}},
     "agent": {"label": "Agent server", "module": "conjure.agent_server", "single": True,
               "profiles": {"default": {"args": []}}},
+    # Voice serves the browsers' audio (the World tab, a headset) by default, never the host's mic: the page
+    # can be open on any machine. The host mic is an opt-in `host-mic` profile, seeded only where the `mic`
+    # extra put PyAudio in.
     "voice": {"label": "Voice", "module": "conjure.voice", "single": True,
-              "profiles": {"default": {"args": []}}},
+              "profiles": {"default": {"args": ["--serve", "--no-mic"],
+                                       "note": "browser and headset audio (needs scripts/serve.sh off this machine)"}}},
     "cli": {"label": "CLI", "module": "conjure.cli", "single": False,
             "profiles": {"default": {"args": []}}},
     "serve": {"label": "Tailscale serve", "shell": "scripts/serve.sh", "single": True,
@@ -65,6 +69,12 @@ _MPROCS_SCRIPTS = {"scripts/serve.sh": "serve", "scripts/tunnel.sh": "tunnel"}
 #: Name prefixes mprocs used, stripped to make the profile name (`world-server-hands` → `hands`).
 _MPROCS_PREFIXES = ("world-server", "agent-server", "voice-client", "cli-client", "unix-shell",
                     "tailscale-serve", "cloudflare-tunnel")
+
+
+def _host_mic() -> bool:
+    """PyAudio, which only the `mic` extra installs, is what `conjure.voice` opens the host's mic with."""
+    import importlib.util
+    return importlib.util.find_spec("pyaudio") is not None
 
 
 def _profile(p: dict | None) -> dict:
@@ -156,6 +166,9 @@ class Store:
             raw = json.loads(path.read_text())
         else:
             raw = {"services": {n: _service(s) for n, s in copy.deepcopy(DEFAULT_SERVICES).items()}}
+            if _host_mic():
+                raw["services"]["voice"]["profiles"]["host-mic"] = _profile(
+                    {"args": ["--serve"], "note": "this machine's own mic and speaker, plus browsers"})
             mp = root / "mprocs.yaml"
             if mp.exists():
                 self.imported = import_mprocs(mp, raw["services"])
