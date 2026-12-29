@@ -30,6 +30,6 @@ UV="$(command -v uv || echo "$HOME/.local/bin/uv")"
 # again with this machine's extras.
 if [ ! -x .venv/bin/python ]; then
   echo "==> Creating .venv with uv (Python $(cat .python-version))"
-  "$UV" sync --locked
+  "$UV" sync --locked --managed-python     # uv's own CPython: the same build on every machine, not a distro or conda one
 fi
 exec .venv/bin/python -m conjure.install "$@"

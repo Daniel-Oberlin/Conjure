@@ -178,6 +178,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     print(f"data folder: {a.data}")
     print(f"catalog schema: {'none yet' if v is None else v} (code: {_SCHEMA_VERSION})"
           + ("  → upgrades at next start" if schema_pending(a.data / "library.db") else ""))
+    if not (a.data / "users").exists() and not (a.data / "worlds").exists():
+        print("no worlds yet: the data migrations find nothing to do and are recorded at the first start")
+        return 0
     todo = pending(a.data)
     for m in MIGRATIONS:
         print(f"  {'pending' if m in todo else 'done   '}  {m.id}  {m.what}")
