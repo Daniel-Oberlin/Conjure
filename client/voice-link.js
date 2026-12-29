@@ -124,6 +124,20 @@
         self.arm();
       };
       document.addEventListener("click", onClick, true);
+      // A desktop page (the ops World tab, a laptop browser) has no controller to hold `talk`, and open
+      // mode streams only inside AR, so nobody could talk from one. Holding T talks there, in either mode;
+      // in an immersive session the controller binding stays the only one. The first press also takes the
+      // mic (a keypress is a user gesture). Never while typing into a field.
+      this.keyHeld = false;
+      var typing = function (t) { return t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)); };
+      window.addEventListener("keydown", function (ev) {
+        if (ev.code !== "KeyT" || ev.repeat || ev.metaKey || ev.ctrlKey || ev.altKey || typing(ev.target)) return;
+        if (self.el.sceneEl.is("vr-mode")) return;
+        self.keyHeld = true; self.arm();
+      });
+      var up = function () { self.keyHeld = false; };
+      window.addEventListener("keyup", function (ev) { if (ev.code === "KeyT") up(); });
+      window.addEventListener("blur", up);                    // a release the page never saw
       // Open mode streams only inside AR: nobody is talking to Conjure from the 2D page, and streaming STT bills.
       this.el.sceneEl.addEventListener("exit-vr", function () { self.setSending(false); });
       this.el.sceneEl.addEventListener("enter-vr", function () {
@@ -131,6 +145,7 @@
         if (!self.stream) return;
         var t = self.stream.getAudioTracks()[0];
         log("entered AR: context=" + (self.ctx && self.ctx.state) + " track=" + (t ? t.readyState + (t.muted ? " (muted)" : "") : "none"));
+        self.keyHeld = false;
         if (self.ctx && self.ctx.state !== "running") self.ctx.resume();
         if (!t || t.readyState !== "live") self.reacquire("the track was not live on entering AR");
         if (ACT === "open") self.setSending(true);
@@ -174,6 +189,7 @@
         var t = stream.getAudioTracks()[0], st = t && t.getSettings ? t.getSettings() : {};
         var h = document.getElementById("voice-link-hint");
         if (h && h.style.display !== "none") self.hint("Microphone on — now tap ENTER AR.");
+        else if (!self.el.sceneEl.is("vr-mode") && ACT !== "off") self.hint("Microphone on. Hold T to talk.");
         log("mic granted: rate=" + self.ctx.sampleRate + " aec=" + st.echoCancellation + " ns=" + st.noiseSuppression + " agc=" + st.autoGainControl);
         var url = URL.createObjectURL(new Blob([WORKLET_SRC], { type: "application/javascript" }));
         return self.ctx.audioWorklet.addModule(url).then(function () { self.wire(stream); });
@@ -371,9 +387,11 @@
         var ps = P.acting(this.el.sceneEl);
         for (var i = 0; i < ps.length; i++) { if (ps[i].active("talk")) { held = true; break; } }
       }
+      var key = this.keyHeld && !this.el.sceneEl.is("vr-mode");
+      held = held || key;
       if (held !== this.held) {
         this.held = held;
-        if (ACT === "ptt") this.setSending(held);
+        if (ACT === "ptt" || key || (ACT === "open" && !this.el.sceneEl.is("vr-mode"))) this.setSending(held);
         if (!held && this.discard) this.discardUntil = performance.now() + DISCARD_MS;
         // "Speaking" = the server says so, OR reply audio arrived moments ago: the server reports stopped
         // between two TTS sentences (~0.7 s), and a press landing in that gap must still interrupt.

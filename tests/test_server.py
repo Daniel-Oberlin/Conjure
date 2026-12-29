@@ -3,6 +3,7 @@ with external services faked. No network, no keys, no LLM."""
 
 import base64
 import json
+from pathlib import Path
 import struct
 import time
 
@@ -6635,3 +6636,58 @@ def test_admin_places_lists_a_users_worlds_and_live_switches_to_one(srv, client)
     assert client.post("/admin/live", json={"scope": scope, "session": "nope", "world": wid}).json()["ok"] is False
     assert client.post("/admin/live", json={"scope": "alice", "session": sid, "world": wid}).json()["ok"] is False
     assert client.get("/admin/places", params={"user": "../x"}).json()["ok"] is False
+
+
+def test_admin_place_puts_a_model_in_the_live_world_sharing_it_with_that_agent(srv, client, tmp_path):
+    """ops §7.7: an asset the live agent cannot see is granted to it first, then placed; a real person's
+    avatar is never shared across scopes; a clip is not placed on its own."""
+    (tmp_path / "other.glb").write_bytes(b"glTF" + bytes(8))
+    srv.library.upsert("other.glb", kind="model", scope="bob/agents/builder", public=0, label="bob's chair")
+    live = srv.active_scope
+    assert live not in srv.library.owners("other.glb")
+    r = client.post("/admin/assets/other.glb/place", json={}).json()
+    assert r["ok"] is True and r["granted_to"] == live
+    assert live in srv.library.owners("other.glb")
+    assert any(e["id"] == r["id"] for e in _entities(client))
+    srv.gaze["alice"] = {"origin": [1.0, 1.6, 0.0], "forward": [0.0, -0.5, -1.0], "right": [1, 0, 0], "up": [0, 1, 0]}
+    near = client.post("/admin/assets/other.glb/place", json={"near": "alice", "distance": 2}).json()
+    ent = next(e for e in _entities(client) if e["id"] == near["id"])
+    assert near["granted_to"] is None, "already shared"
+    assert abs(ent["transform"]["position"][0] - 1.0) < 1e-6 and abs(ent["transform"]["position"][2] + 2.0) < 1e-6
+    assert client.get("/admin/viewers").json()["viewers"] == ["alice"]
+    assert client.post("/admin/assets/other.glb/place", json={"near": "nobody"}).json()["ok"] is False
+    srv.library.upsert("her.glb", kind="model", scope="bob/agents/builder", public=0, label="her",
+                       attributes={"real_person": True})
+    (tmp_path / "her.glb").write_bytes(b"glTF" + bytes(8))
+    refused = client.post("/admin/assets/her.glb/place", json={}).json()
+    assert refused["ok"] is False and "real person" in refused["error"]
+    assert live not in srv.library.owners("her.glb")
+    srv.library.upsert("a-clip.glb", kind="clip", scope=live, public=1, label="wave")
+    assert "figure" in client.post("/admin/assets/a-clip.glb/place", json={}).json()["error"]
+
+
+def test_admin_restore_puts_a_snapshot_back_after_saying_what_changes(srv, client, tmp_path):
+    """ops §7.8: plan first; the restore snapshots the current state, then replaces the catalog live."""
+    (tmp_path / "keep.glb").write_bytes(b"glTF" + bytes(8))
+    srv.library.upsert("keep.glb", kind="model", scope=srv.active_scope, public=1, label="keep")
+    srv.library.upsert("gone.glb", kind="model", scope=srv.active_scope, public=1, label="will be deleted")
+    name = Path(client.post("/admin/snapshot", json={"why": "test"}).json()["snapshot"]).name
+    client.post("/admin/assets/gone.glb/delete", json={"confirm": True})
+    srv.library.upsert("new.glb", kind="model", scope=srv.active_scope, public=1, label="made since")
+    listed = client.get("/admin/snapshots").json()["snapshots"]
+    assert name in [x["name"] for x in listed]
+    plan = client.post("/admin/snapshots/restore", json={"name": name}).json()["plan"]
+    assert plan["back"] == 1 and plan["dropped"] == 1 and plan["back_without_file"] == 1
+    assert srv.library.get("gone.glb") is None, "a plan changes nothing"
+    r = client.post("/admin/snapshots/restore", json={"name": name, "confirm": True}).json()
+    assert r["ok"] and "before-restore" in r["snapshot"]
+    assert srv.library.get("gone.glb")["label"] == "will be deleted"
+    assert srv.library.get("new.glb") is None
+    assert client.post("/library/search", json={"query": "will be deleted"}).json()["ok"] is not False
+    undo = client.post("/admin/snapshots/restore", json={"name": Path(r["snapshot"]).name, "confirm": True}).json()
+    assert undo["ok"] and srv.library.get("new.glb") is not None, "a restore is itself undoable"
+    for bad in ("../library.db", "library.db", "x.db"):
+        assert client.post("/admin/snapshots/restore", json={"name": bad}).json()["ok"] is False
+    junk = Path(name).with_name("library-junk-20260101-000000-abcd.db")
+    (srv.library.path.parent / "snapshots" / junk.name).write_bytes(b"not sqlite at all, not at all")
+    assert client.post("/admin/snapshots/restore", json={"name": junk.name}).json()["ok"] is False

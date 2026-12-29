@@ -365,6 +365,39 @@ field again:
   snapshot first (`POST /admin/snapshot`) and does not start without one; the terminal prints its path. A
   capture import without commit is a dry run and takes none.
 
+### 7.7 Placing in the live world
+
+A model, image or skybox's panel has **⤓ place** (☁ **sky** for a skybox): put it in whatever world is live,
+in front of someone with a live view (`GET admin/viewers`: the users whose gaze the world server holds) or
+at the world's default spot. `POST admin/assets/<id>/place {near?, distance}` (0.3–10 m, level with the
+person's gaze) calls the room's own `place_cached_asset`, `place_image` (billboarded) or `set_skybox`, as the
+live world's scope, so their rules hold (a real person's avatar in a public world is refused, a public world
+makes what it references public and says so).
+
+- **The live world's agent must be able to see what its world holds** (agents.md §8.4), so an asset it cannot
+  reach is granted to it first: one `asset_scopes` row, as a visit does, and the answer says "shared with
+  …". A placement that then fails takes the grant back. A real person's avatar is never granted across scopes.
+- A retired row is refused with its replacement's id; a clip is refused (it plays on a figure, §7.3).
+- Measured in the sandbox: builder's Chair into claude's Japanese House, granted then placed, with the panel
+  linking to the World tab.
+
+### 7.8 Snapshots and restoring
+
+⚙ tools lists the catalog snapshots (`GET admin/snapshots`: what took each, when, size; the newest
+`_SNAPSHOT_KEEP` are kept), each with **restore…**. `POST admin/snapshots/restore {name}` first answers with
+the plan: rows then and now, how many come back and how many made since go (with samples), and how many that
+come back have no file any more (gc removed it: they return as rows only). With `confirm`, the current
+catalog is snapshotted (`before-restore`), then `library.restore` copies the snapshot into the open
+connection through SQLite's backup API: live, no restart, every reader sees the old catalog or the new one.
+
+- Everything in the catalog goes back: rows, edits, aliases, links, shares (owners) and vectors. Worlds are
+  not touched; an entity placed since keeps drawing its file, without its row.
+- A restore is undoable by restoring its `before-restore` snapshot.
+- The name must be a snapshot's (`library-….db` in the snapshots folder), and the file must pass SQLite's
+  check and hold a catalog before anything is replaced.
+- Measured in the sandbox: restoring the snapshot taken before the stale-retarget removal brought back its 19
+  rows (1127 → 1146); restoring the `before-restore` snapshot went back to 1127.
+
 ## 8. World — the live world, in the page
 
 The **◉ world** tab embeds the world server's own page, the one a headset opens, so you can be in the live
@@ -385,6 +418,13 @@ is live. There is one live world per server and every client shares it; **make l
   presence relayed to the room) or keep rendering. **keep connected** leaves it loaded instead. Measured in
   the sandbox: the client listed as joined while the tab was shown, gone 12 s after switching to the overview,
   joined again on return.
+- **Talking: hold T.** A desktop page has no controller to hold `talk`, and open mode streams only inside
+  AR, so before this nobody could talk from a desktop page at all, framed or not. `client/voice-link.js` now
+  sends while T is held on a page that is not in an immersive session, in either activation mode (never
+  while typing in a field; a lost focus releases it). The first press, or a click, takes the microphone, and
+  the page says "Microphone on. Hold T to talk." Measured in the sandbox with Chrome's fake microphone,
+  inside this tab's iframe (a different origin from ops): the microphone was granted to the frame, and a
+  2.5 s hold sent 125 frames of 20 ms, then the 1 s silence tail.
 - The iframe is allowed the microphone, camera, WebXR, autoplay, fullscreen and gamepads. **pop out** opens
   the same address in its own browser tab; ↻ reloads it. `#world` links straight to the tab.
 - **Tab ids never collide with process ids.** A single-instance service's process id is its name, so the

@@ -3897,6 +3897,57 @@ async def admin_snapshot(req: AdminSnapshotRequest) -> dict:
     return {"ok": True, "snapshot": await asyncio.to_thread(_snapshot, req.why)}
 
 
+_SNAPSHOT_NAME = re.compile(r"^library-[a-z0-9-]+\.db$")
+
+
+def _snapshot_dir() -> Path:
+    return library.path.parent / "snapshots"
+
+
+@app.get("/admin/snapshots")
+async def admin_snapshots() -> dict:
+    """The catalog snapshots, newest first (ops §7.8): what took each, when, how big."""
+    out = []
+    for f in sorted(_snapshot_dir().glob("library-*.db"), key=lambda p: p.stat().st_mtime, reverse=True):
+        m = re.match(r"^library-(.+)-(\d{8}-\d{6})-[0-9a-f]{4}\.db$", f.name)
+        st = f.stat()
+        out.append({"name": f.name, "why": m.group(1) if m else "", "at": st.st_mtime, "size": st.st_size})
+    return {"ok": True, "snapshots": out, "keep": _SNAPSHOT_KEEP}
+
+
+class AdminRestoreRequest(BaseModel):
+    name: str
+    confirm: bool = False
+
+
+@app.post("/admin/snapshots/restore")
+async def admin_restore(req: AdminRestoreRequest) -> dict:
+    """Put a snapshot back as the whole catalog (ops §7.8). Without `confirm`, what it would change: rows it
+    brings back, rows it drops (made since), and rows whose files gc has since removed. With it, a snapshot
+    of the current catalog first (so a restore is itself undoable), then the restore, live, no restart.
+    Worlds are untouched: an entity placed since still draws its file, without its catalog row."""
+    if not _SNAPSHOT_NAME.match(req.name):
+        return {"ok": False, "error": f"{req.name!r} is not a snapshot name"}
+    src = _snapshot_dir() / req.name
+    try:
+        then = await asyncio.to_thread(library.read_snapshot, src)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    now = library.kinds()
+    back = sorted(set(then) - set(now))
+    dropped = sorted(set(now) - set(then))
+    no_file = [i for i in back if not (ASSET_CACHE / i).exists()]
+    plan = {"name": req.name, "rows_then": len(then), "rows_now": len(now), "back": len(back),
+            "dropped": len(dropped), "back_sample": back[:12], "dropped_sample": dropped[:12],
+            "back_without_file": len(no_file)}
+    if not req.confirm:
+        return {"ok": True, "plan": plan}
+    before = await asyncio.to_thread(_snapshot, "before-restore")
+    n = await asyncio.to_thread(library.restore, src)
+    print(f"[library] restored {req.name} ({n} rows); the state before it is {before}", flush=True)
+    return {"ok": True, "plan": plan, "rows": n, "snapshot": before}
+
+
 class AdminUpdateRequest(BaseModel):
     label: Optional[str] = None
     query: Optional[str] = None
@@ -4036,6 +4087,75 @@ async def admin_live(req: AdminLiveRequest) -> dict:
     if r.get("ok") is False:
         return r
     return {"ok": True, "live": _live_state()}
+
+
+class AdminPlaceRequest(BaseModel):
+    near: Optional[str] = None            # a connected user: in front of them (their live view); else the default spot
+    distance: float = 1.5                 # metres ahead of them
+
+
+def _admin_place_point(user: Optional[str], distance: float) -> tuple[Optional[list[float]], str]:
+    """A spot `distance` m in front of `user`, level with the floor's plane of their gaze (a model is grounded,
+    so only x/z matter; an image hangs at eye height). None when they have no live view."""
+    g = gaze.get(user or "")
+    if not g:
+        return None, ""
+    gv = _head_from_anchor(g.get("anchor")) or g
+    fx, fz = gv["forward"][0], gv["forward"][2]
+    n = (fx * fx + fz * fz) ** 0.5 or 1.0
+    o = gv["origin"]
+    return [round(o[0] + fx / n * distance, 3), round(o[1], 3), round(o[2] + fz / n * distance, 3)], user
+
+
+@app.get("/admin/viewers")
+async def admin_viewers() -> dict:
+    """Who has a live view now, so "place in front of …" can name them (ops §7.7)."""
+    return {"ok": True, "viewers": sorted(gaze), "live": _live_state()}
+
+
+@app.post("/admin/assets/{asset_id}/place")
+async def admin_place(asset_id: str, req: AdminPlaceRequest) -> dict:
+    """Put a catalog asset into the live world, as the operator (ops §7.7): a model is placed, an image
+    hung, a skybox made the sky. The live world's agent must be able to see what its world references
+    (agents.md §8.4), so an asset it cannot reach is granted to it first — one `asset_scopes` row, as a
+    visit does — and the answer says so. A real person's avatar is never granted across scopes, and the
+    room's own rules still hold (one in a public world is refused by place_cached_asset)."""
+    rec = library.get(asset_id)
+    if rec is None:
+        return {"ok": False, "error": f"no asset {asset_id!r}"}
+    if rec.get("superseded_by"):
+        return {"ok": False, "error": f"{asset_id!r} was replaced by {rec['superseded_by']!r}: place that one"}
+    if rec["kind"] not in ("model", "image", "skybox"):
+        return {"ok": False, "error": f"a {rec['kind']} isn't placed on its own"
+                + (" — play it on a figure" if rec["kind"] == "clip" else "")}
+    granted = False
+    if not _reachable_from(rec, active_scope):
+        if _is_real_person(rec):
+            return {"ok": False, "error": f"'{rec['label']}' is an avatar of a real person, private to "
+                    f"{rec.get('scope')}; it is not shared into {active_scope}'s world"}
+        granted = library.grant(asset_id, active_scope)
+        if not granted:
+            return {"ok": False, "error": f"couldn't share {asset_id!r} with {active_scope}"}
+    pos, near = _admin_place_point(req.near, max(0.3, min(req.distance, 10.0)))
+    if req.near and pos is None:
+        return {"ok": False, "error": f"{req.near} has no live view to place in front of"}
+    token = _caller_scope.set(active_scope)
+    try:
+        if rec["kind"] == "model":
+            out = await place_cached_asset(PlaceCachedAssetRequest(id=asset_id, position=pos))
+        elif rec["kind"] == "image":
+            ipos = [pos[0], pos[1], pos[2]] if pos else None
+            out = await place_image(PlaceImageRequest(image_id=asset_id, position=ipos, billboard=True),
+                                    Request({"type": "http", "headers": []}))
+        else:
+            out = await set_skybox(SetSkyboxRequest(image_id=asset_id))
+    finally:
+        _caller_scope.reset(token)
+    if out.get("ok") is False and granted:
+        library.revoke(asset_id, active_scope)      # the share was only for this placement
+        granted = False
+    return {**out, "granted_to": active_scope if granted else None, "near": near or None,
+            "world": _live_state()}
 
 
 # ---- adding, from the browser (§7.6) ------------------------------------------------------------------

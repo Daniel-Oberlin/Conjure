@@ -306,6 +306,7 @@ async function select(id, { push = true } = {}) {
   el.innerHTML = `
     <div class="as-dhead">
       <div class="as-dtitle">${esc(a.label || a.id)}</div>
+      ${["model", "image", "skybox"].includes(a.kind) && !a.superseded_by ? `<button class="small ghost" data-act="place" title="${a.kind === "skybox" ? "make it the live world's sky" : "put it in the live world"}">${a.kind === "skybox" ? "☁ sky" : "⤓ place"}</button>` : ""}
       <button class="small ghost" data-act="edit" title="edit label, tags, notes, kind, rating, aliases…">✎</button>
       <button class="small ghost danger" data-act="delete" ${a.superseded_by ? 'disabled title="a retired row is a tombstone, never deleted"' : 'title="delete this row (a snapshot of the catalog is taken first)"'}>🗑</button>
       <button class="small ghost" data-wide title="widen / narrow the panel">⤢</button>
@@ -334,6 +335,8 @@ async function select(id, { push = true } = {}) {
   preview(d, $("#as-preview", el));
   fsLabel();
   el.querySelector('[data-act="edit"]').onclick = () => editForm(d);
+  const pl = el.querySelector('[data-act="place"]');
+  if (pl) pl.onclick = () => placeFlow(d);
   el.querySelector('[data-act="delete"]').onclick = () => deleteFlow(d);
   if (editAgain === id) { editAgain = null; editForm(d); }
 }
@@ -391,6 +394,41 @@ function editForm(d) {
   };
 }
 let editAgain = null;                                      // reopen the form after removing an alias from it
+
+// Place in the live world (§7.7): in front of someone with a live view, or at the world's default spot.
+async function placeFlow(d) {
+  const a = d.asset, box = $("#as-act");
+  if (box.dataset.open === "place") { box.innerHTML = ""; box.dataset.open = ""; return; }
+  box.dataset.open = "place";
+  box.innerHTML = `<div class="as-confirm">finding the live world…</div>`;
+  let v;
+  try { v = await get(W("admin/viewers")); } catch (err) { box.innerHTML = `<div class="as-confirm err">${esc(err.message)}</div>`; return; }
+  const live = v.live || {}, where = esc(live.world || live.world_id || "the live world");
+  const sky = a.kind === "skybox";
+  box.innerHTML = `<form class="as-confirm" autocomplete="off">
+    <b>${sky ? `Make it the sky of ${where}?` : `Place “${esc(a.label || a.id)}” in ${where}?`}</b>
+    <div class="sub">${esc(live.scope || "")}${d.real_person ? " · a real person: refused if that world is public" : ""}</div>
+    ${sky ? "" : `<div class="as-frow"><label>where <select name="near">
+      ${v.viewers.map((u, i) => `<option value="${esc(u)}" ${i === 0 ? "selected" : ""}>in front of ${esc(u)}</option>`).join("")}
+      <option value="">the world's default spot</option></select></label>
+      <label>distance <input name="dist" type="number" min="0.3" max="10" step="any" value="1.5" style="width:5em"> m</label></div>`}
+    <button class="small primary" data-yes>${sky ? "set the sky" : "place it"}</button> <button type="button" class="small ghost" data-no>cancel</button>
+    <span class="sub" data-msg></span></form>`;
+  const f = $("form", box), msg = $("[data-msg]", box);
+  $("[data-no]", box).onclick = () => { box.innerHTML = ""; box.dataset.open = ""; };
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    $("[data-yes]", box).disabled = true; msg.textContent = "placing…";
+    try {
+      const body = sky ? {} : { near: f.near.value || null, distance: Number(f.dist.value) || 1.5 };
+      const r = await post(W(`admin/assets/${encodeURIComponent(a.id)}/place`), body);
+      msg.innerHTML = `<span class="ok">${sky ? "Sky set" : `Placed as <span class="mono">${esc(r.id)}</span>`}${r.near ? ` in front of ${esc(r.near)}` : ""}.</span>
+        ${r.granted_to ? `Shared with ${esc(r.granted_to)} first, so the world's agent can see what it holds.` : ""}${r.notice ? " " + esc(r.notice) : ""}
+        <a href="#world">see it in the World tab</a>`;
+    } catch (err) { msg.innerHTML = `<span class="err">${esc(err.message)}</span>`; }
+    $("[data-yes]", box).disabled = false;
+  };
+}
 
 async function deleteFlow(d) {
   const a = d.asset, box = $("#as-act");
@@ -793,6 +831,12 @@ async function toolsPanel() {
       that plays one again gets a fresh retarget.</div>
     <div class="as-frow"><button class="small" data-rt>find them</button><span class="sub" data-rtmsg></span></div>
     <div data-rtout></div>
+    <div class="as-lhead">Snapshots</div>
+    <div class="sub">Copies of the whole catalog, taken before every delete, sweep, removal, restore and writing job (the
+      newest are kept). Restoring one replaces the catalog live; the current state is snapshotted first, so a restore can be undone.
+      Worlds are untouched.</div>
+    <div class="as-frow"><button class="small" data-snaps>list them</button><span class="sub" data-snmsg></span></div>
+    <div data-snout></div>
     <div class="as-lhead">Jobs</div>
     <div class="sub">Each opens a terminal tab running the real command. One that writes the catalog takes a snapshot first.</div>
     <div data-jobs class="sub">loading…</div></div>`);
@@ -839,6 +883,44 @@ async function toolsPanel() {
       };
     } catch (err) { rtMsg.innerHTML = `<span class="err">${esc(err.message)}</span>`; }
   };
+  const snOut = $("[data-snout]", el), snMsg = $("[data-snmsg]", el);
+  const listSnaps = async () => {
+    snMsg.textContent = "reading…"; snOut.innerHTML = "";
+    try {
+      const r = await get(W("admin/snapshots"));
+      snMsg.textContent = "";
+      if (!r.snapshots.length) { snOut.innerHTML = `<div class="sub">None yet.</div>`; return; }
+      snOut.innerHTML = `<div class="as-gclist">${r.snapshots.map((x) => `<div class="as-snap" data-name="${esc(x.name)}">
+          <span>${esc(x.why.replace(/-/g, " "))}</span> <span class="sub">${fmtAgo(x.at)} · ${fmtBytes(x.size)}</span>
+          <button class="small ghost" data-plan>restore…</button><div data-snplan></div></div>`).join("")}</div>`;
+      snOut.querySelectorAll(".as-snap").forEach((row) => {
+        const box = $("[data-snplan]", row), name = row.dataset.name;
+        $("[data-plan]", row).onclick = async () => {
+          box.innerHTML = `<div class="sub">comparing with the catalog now…</div>`;
+          try {
+            const { plan: p } = await post(W("admin/snapshots/restore"), { name });
+            box.innerHTML = `<div class="as-confirm"><b>Restore this snapshot?</b><ul>
+              <li>${p.rows_then} rows then, ${p.rows_now} now.</li>
+              <li>${p.back} come back${p.back_sample.length ? `: <span class="mono sub">${p.back_sample.map(esc).join(", ")}${p.back > p.back_sample.length ? " …" : ""}</span>` : ""}.</li>
+              ${p.back_without_file ? `<li class="err">${p.back_without_file} of them have no file any more (gc removed it): they come back as rows only.</li>` : ""}
+              <li ${p.dropped ? 'class="err"' : ""}>${p.dropped} made since go${p.dropped_sample.length ? `: <span class="mono sub">${p.dropped_sample.map(esc).join(", ")}${p.dropped > p.dropped_sample.length ? " …" : ""}</span>` : ""}.</li>
+              <li class="sub">Edits and shares since (labels, tags, ratings, owners) go back too. Worlds keep what they placed. The current catalog is snapshotted first.</li></ul>
+              <button class="small danger" data-go>restore it</button> <button class="small ghost" data-no>cancel</button></div>`;
+            $("[data-no]", box).onclick = () => (box.innerHTML = "");
+            $("[data-go]", box).onclick = async (e) => {
+              e.target.disabled = true;
+              try {
+                const x = await post(W("admin/snapshots/restore"), { name, confirm: true });
+                box.innerHTML = `<div>Restored: ${x.rows} rows. <span class="mono sub">the state before it: ${esc(x.snapshot.split("/").pop())}</span></div>`;
+                load(false);
+              } catch (err) { box.innerHTML = `<div class="err">${esc(err.message)}</div>`; }
+            };
+          } catch (err) { box.innerHTML = `<div class="err">${esc(err.message)}</div>`; }
+        };
+      });
+    } catch (err) { snMsg.innerHTML = `<span class="err">${esc(err.message)}</span>`; }
+  };
+  $("[data-snaps]", el).onclick = listSnaps;
   const jobsEl = $("[data-jobs]", el);
   let j;
   try { j = await get("/api/jobs"); } catch (err) { jobsEl.innerHTML = `<span class="err">${esc(err.message)}</span>`; return; }

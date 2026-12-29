@@ -36,13 +36,14 @@ STATIC = Path(__file__).parent / "static"
 COOKIE = "conjure_ops"
 # What the Assets tab may read from the world server (spec §7): the catalog routes and the asset bytes.
 WORLD_READS = re.compile(r"^(admin/assets(/[^/]+(/(skeleton|thumb|clips))?)?|assets/[^/]+)$")
-WORLD_READS_MORE = re.compile(r"^(admin/polypizza(/file)?|admin/retargets|admin/places)$")
+WORLD_READS_MORE = re.compile(r"^(admin/polypizza(/file)?|admin/retargets|admin/places|admin/viewers|admin/snapshots)$")
 WORLD_THUMB_PUT = re.compile(r"^admin/assets/[^/]+/thumb$")
 # The writes it forwards (spec §7.5, §7.6), each by name, with the most it will carry.
 WORLD_WRITES = [
-    (re.compile(r"^admin/assets/[^/]+/(update|delete|retarget)$"), 64 << 10),
+    (re.compile(r"^admin/assets/[^/]+/(update|delete|retarget|place)$"), 64 << 10),
     (re.compile(r"^admin/retargets/remove$"), 4 << 10),
     (re.compile(r"^admin/live$"), 4 << 10),
+    (re.compile(r"^admin/snapshots/restore$"), 4 << 10),
     (re.compile(r"^admin/gc(/sweep)?$"), 4 << 10),
     (re.compile(r"^admin/polypizza/import$"), 4 << 10),
     (re.compile(r"^admin/assets/import$"), 512 << 20),       # one file per request; a figure GLB is ~100 MB

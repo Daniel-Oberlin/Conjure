@@ -408,6 +408,42 @@ class AssetLibrary:
             out.close()
         return dest
 
+    def kinds(self) -> dict[str, str]:
+        """id → kind of every row now (what a restore's plan compares a snapshot against)."""
+        with self._lock:
+            return dict(self._db.execute("SELECT id, kind FROM assets").fetchall())
+
+    @staticmethod
+    def read_snapshot(src: str | Path) -> dict[str, str]:
+        """id → kind of every row in a snapshot file, opened read-only; raises ValueError if it is not a
+        catalog (a restore must never put something else in its place)."""
+        src = Path(src)
+        if not src.is_file():
+            raise ValueError(f"no snapshot {src.name!r}")
+        con = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
+        try:
+            if con.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                raise ValueError(f"{src.name} fails SQLite's check")
+            return dict(con.execute("SELECT id, kind FROM assets"))
+        except sqlite3.DatabaseError as exc:
+            raise ValueError(f"{src.name} is not a catalog: {exc}") from exc
+        finally:
+            con.close()
+
+    def restore(self, src: str | Path) -> int:
+        """Replace the whole catalog with a snapshot, through the backup API into the open connection (so
+        no restart, and every reader sees the old state or the new one, never a mix). Returns the row count.
+        Take a snapshot of the current state first: this is a full replacement."""
+        self.read_snapshot(src)                       # validates before anything is touched
+        con = sqlite3.connect(f"file:{Path(src)}?mode=ro", uri=True)
+        try:
+            with self._lock:
+                con.backup(self._db)
+                n = self._db.execute("SELECT COUNT(*) FROM assets").fetchone()[0]
+        finally:
+            con.close()
+        return n
+
     def touch(self, id: str) -> None:
         """Record a reuse: bump last_used (powers future LRU eviction) and use_count."""
         with self._lock:

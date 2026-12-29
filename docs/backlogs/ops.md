@@ -22,12 +22,10 @@ Left from them:
 - Grant/transfer ownership and edit links (were phase 4, still open).
 - A splat avatar folder from the browser (today `python -m conjure.splat_avatar`; it is several files and
   a `real_person` choice).
-- Restoring a snapshot from the tab. Today: stop the world server, copy the file over `library.db`.
 - Bulk curation (tag or delete a selection). Each would take one snapshot for the batch.
 
 ### Phase 4 — later
 
-- "Place this in the live world" via `place_cached_asset`.
 - Clips side by side: the real question when `1_idle` exists in 14 versions.
 - The director's staged search (`/library/search`) as a second search mode, showing its confidence tier. It is
   scoped to one agent, so it needs a scope picker.
@@ -49,8 +47,8 @@ built. Left:
 
 ## The world tab, after the first version
 
-Make live is built (spec §8.1). Left:
+Make live (spec §8.1), placing from the Assets tab (§7.7) and talking with T (§8) are built. Left:
 
-- **Place from the Assets tab** (phase 4's "place this in the live world") lands where the world tab shows it.
-- Check that the voice link works inside the iframe: the page is a different origin from ops (:443 against
-  :8070), and the microphone is granted per origin.
+- "In front of daniel" means in front of whichever client holds daniel's gaze: the headset while it is in
+  XR (`GAZE_XR_HOLD`), else the browser. A "where the World tab's camera looks" choice would place for the
+  desktop viewer even with the headset on.

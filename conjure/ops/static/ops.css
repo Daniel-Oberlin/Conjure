@@ -369,3 +369,6 @@ a.button.small { padding: 0 6px; font-size: 12px; line-height: 20px; }
 .key-edit input { flex: 1; font-family: var(--mono); }
 .warn { color: var(--warn); }
 
+.as-confirm .ok { color: var(--ok); }
+.as-snap { padding: 3px 0; }
+.as-snap > button { margin-left: 6px; }

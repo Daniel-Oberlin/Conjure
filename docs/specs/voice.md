@@ -376,6 +376,12 @@ the serializer (pipecat's input transport does not; SOXR `HQ`, measured 21 ms of
 37). Back come `ready {out_rate}`, binary PCM paced to real time, and `speaking {on}`, `transcript
 {text}` (what STT heard — the on-headset diagnostic for every mis-hearing), `notice {text}`.
 
+**A desktop page talks while T is held.** `talk` is a controller binding and open mode streams only
+inside AR, so a page outside an immersive session (a laptop browser, the ops World tab) had no way to talk.
+There, holding T sends in either activation mode; the first press takes the microphone (a keypress is a
+gesture), a field being typed in never counts, and losing focus releases it. Inside a session the binding
+is unchanged. ops.md §8 has the measurement.
+
 **Permission and the gesture.** An AudioContext created outside a user gesture starts suspended, and
 `getUserMedia` wants one too, so `voice-link` takes both on the ENTER AR tap (a capture-phase click
 listener, before `enterVR`). That is enough **only once the site already holds the permission.** On a
