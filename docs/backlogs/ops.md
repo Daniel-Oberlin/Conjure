@@ -26,6 +26,7 @@ live setup. Hard-reload ops first (Cmd-Shift-R). Strike an item when it has been
     with commit, and check the two play on B. (Akari 9bdfa7657b6d6254.glb → bikini2 9c98bb3e6549132a.glb.)
 12. **Search as the director** (the select beside the search box → "as daniel/agents/builder would"): type a
     request; check the tier and the stage tags match what the agent actually does.
+13. **Compare clips** (a mesh figure's clip bar → ⇆ compare…): two clips side by side; pause and scrub move both.
 
 ---
 
@@ -50,7 +51,6 @@ Left from them:
 
 ### Phase 4 — later
 
-- Clips side by side: the real question when `1_idle` exists in 14 versions.
 - Clip relevance beyond kind and voice. Every `use_count` is 0 today, so the "fits its rig" order is mostly
   kind then slot number, and 271 clips on Teacher's rig read as a long list of `1_idle` by different
   performers. Candidates: rank by the performer's similarity to this figure, or group by performer.

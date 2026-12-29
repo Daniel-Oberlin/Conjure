@@ -326,7 +326,8 @@ function renderResults() {
 }
 
 // ------------------------------------------------------------------------------------------- detail
-function disposeViewer() { viewer?.dispose(); viewer = null; }
+let viewer2 = null;                                        // the second figure of a side-by-side compare (§7.3)
+function disposeViewer() { viewer?.dispose(); viewer = null; viewer2?.dispose(); viewer2 = null; }
 
 async function select(id, { push = true } = {}) {
   st.panel = "";
@@ -675,6 +676,8 @@ async function figureBar(d, el, v, all = false, pick = null, pickNotes = null) {
   catch (err) { bar.innerHTML = `<span class="sub err">clips: ${esc(err.message)}</span>`; return; }
   await v.ready?.catch(() => {});
   if (seq !== detailSeq || !bar.isConnected) return;
+  viewer2?.dispose(); viewer2 = null; el.querySelector(".as-3d.cmp")?.remove(); el.classList.remove("cmp-on");   // a rebuilt bar starts uncompared
+  el.querySelectorAll(".as-3dlabel").forEach((l) => l.remove());
   const own = v.ownClips || [];
   const groups = list.groups || [];
   const total = own.length + groups.reduce((n, g) => n + g.clips.length, 0);
@@ -705,6 +708,8 @@ async function figureBar(d, el, v, all = false, pick = null, pickNotes = null) {
       <input type="range" data-f="scrub" min="0" max="1" step="0.01" value="0">
       <span class="mono sub" data-f="time">0.00 / 0.00</span>
       <select data-f="speed" title="speed"><option>0.25</option><option>0.5</option><option selected>1</option><option>2</option></select>
+      ${v instanceof ModelViewer ? `<select data-f="cmp" title="play another clip beside this one, on the same figure, on one clock">
+        <option value="">⇆ compare…</option>${view.filter((g) => g.key !== "retargetable").map((g) => `<optgroup label="${esc(g.title)} · ${g.clips.length}">${g.clips.map((c) => `<option value="${esc(c.id)}">${esc(c.label)}${c.source ? " — " + esc(c.source) : ""}</option>`).join("")}</optgroup>`).join("")}</select>` : ""}
     </div>
     <div class="sub as-figwhy"><span data-f="info"></span>${hiddenN ? ` ${esc(why)} — not offered. <a href="#" data-f="all">${all ? "hide them" : "show them"}</a>` : ""}${list.retarget_blocked ? ` <span title="why no clip from another rig is offered">· no retargeting: ${esc(list.retarget_blocked)}</span>` : ""}</div>`;
   const f = (n) => bar.querySelector(`[data-f="${n}"]`), info = f("info");
@@ -743,9 +748,33 @@ async function figureBar(d, el, v, all = false, pick = null, pickNotes = null) {
     } catch (err) { info.innerHTML = `<span class="err">${esc(err.message || err)}</span>`; }
     playBtn();
   });
-  f("play").addEventListener("click", () => { v.player?.setPlaying(!v.player.playing); playBtn(); });
-  f("scrub").addEventListener("input", (e) => v.player?.seek(+e.target.value));
-  f("speed").addEventListener("change", (e) => v.player?.setSpeed(+e.target.value));
+  // Side by side: a second viewer of the same file, the other clip, driven by the same buttons. Each loops
+  // on its own length; play, pause, scrub (in seconds) and speed apply to both.
+  const pv = el, label = (box, text) => { let l = box.querySelector(".as-3dlabel"); if (!l) { l = document.createElement("div"); l.className = "as-3dlabel"; box.appendChild(l); } l.textContent = text; };
+  const clipName = () => { const o = f("clip").selectedOptions[0]; return o && o.value ? o.textContent.split(" — ")[0] : "rest pose"; };
+  f("cmp")?.addEventListener("change", async (e) => {
+    const id = e.target.value;
+    viewer2?.dispose(); viewer2 = null; pv.querySelector(".as-3d.cmp")?.remove(); pv.classList.toggle("cmp-on", !!id);
+    pv.querySelectorAll(".as-3dlabel").forEach((l) => l.remove());
+    if (!id) return;
+    const box = document.createElement("div"); box.className = "as-3d cmp";
+    pv.querySelector(".as-3d").after(box);
+    label(pv.querySelector(".as-3d:not(.cmp)"), clipName());
+    const c = byId.get(id); label(box, `${c.label}${c.source ? " — " + c.source : ""} · loading…`);
+    const v2 = viewer2 = new ModelViewer(box, bytesURL(d.asset.id), {});
+    try {
+      const r = await v2.play(bytesURL(id));
+      if (viewer2 !== v2) return;
+      v2.player.setSpeed(+f("speed").value);
+      v2.player.setPlaying(v.player?.playing ?? true);
+      if (v.player?.mixer) v2.player.seek(Math.min(v.player.t || 0, v2.player.dur || 0));
+      label(box, `${c.label}${c.source ? " — " + c.source : ""}${r ? "" : " · nothing bound"}`);
+    } catch (err) { label(box, `${c.label}: ${err.message || err}`); }
+  });
+  f("clip").addEventListener("change", () => { const l = pv.querySelector(".as-3d:not(.cmp) .as-3dlabel"); if (l) l.textContent = clipName(); });
+  f("play").addEventListener("click", () => { v.player?.setPlaying(!v.player.playing); viewer2?.player?.setPlaying(!!v.player?.playing); playBtn(); });
+  f("scrub").addEventListener("input", (e) => { v.player?.seek(+e.target.value); viewer2?.player?.mixer && viewer2.player.seek(Math.min(+e.target.value, viewer2.player.dur)); });
+  f("speed").addEventListener("change", (e) => { v.player?.setSpeed(+e.target.value); viewer2?.player?.setSpeed(+e.target.value); });
   f("all")?.addEventListener("click", (e) => { e.preventDefault(); v.stopClip(); figureBar(d, el, v, !all); });
   // A clip just retargeted plays at once; otherwise a figure that brings its own clip shows it, as before.
   if (pick && byId.has(pick)) { f("clip").value = "id:" + pick; f("clip").dispatchEvent(new Event("change")); }

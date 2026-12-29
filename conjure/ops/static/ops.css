@@ -375,4 +375,14 @@ a.button.small { padding: 0 6px; font-size: 12px; line-height: 20px; }
 .as-banner { padding: 8px 10px; margin: 0 0 10px; border: 1px solid var(--line); border-radius: 6px; }
 .tag.match { color: var(--accent, #8ab4ff); }
 #pane-assets.director #as-owner, #pane-assets.director #as-sort, #pane-assets.director label:has(#as-fav), #pane-assets.director label:has(#as-retired) { opacity: .35; pointer-events: none; }
+/* clips side by side (spec §7.3) */
+#as-preview.cmp-on { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+#as-preview.cmp-on > :not(.as-3d) { grid-column: 1 / -1; }
+#pane-assets.fs #as-preview.cmp-on { grid-template-rows: 1fr auto auto; }
+#pane-assets.fs #as-preview.cmp-on .as-3d { height: auto; }
+.as-3dlabel { position: absolute; left: 8px; top: 6px; font: 11px var(--mono); color: var(--dim); pointer-events: none; z-index: 1; }
 
+.as-figbar .as-clipbar { flex-wrap: wrap; }
+.as-figbar .as-clipbar [data-f="clip"] { flex: 1 1 100%; min-width: 0; }
+.as-figbar .as-clipbar input[type=range] { min-width: 120px; }
+.as-figbar .as-clipbar [data-f="cmp"] { max-width: 14em; }

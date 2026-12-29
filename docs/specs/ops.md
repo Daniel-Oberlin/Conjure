@@ -262,6 +262,13 @@ above; by performer splits each long group (8 or more) into one list per perform
 "323 clips, mostly `1_idle` by different people" reads as 17 short lists of one person's moves (bikini2,
 measured). Ordering by how alike two bodies are is still in the backlog.
 
+**⇆ compare…** (a mesh figure, not a splat: two Gaussian viewers at once are too heavy) plays a second
+clip beside the first, on a second viewer of the same file: the preview splits in two, each pane labelled
+with its clip, and play, pause, scrub (in seconds, clamped to each clip's length) and speed drive both;
+each loops on its own length. The question it answers is "which of the 14 `1_idle`s"; retargetable clips
+are not offered (they need a retarget first). Rebuilding the bar (by move / by performer, show hidden)
+ends the compare. Measured in the sandbox: Akari, 2_action_1 beside 3_action_1.
+
 **Bulk: `conjure.ctl retarget-clips A B [--commit] [--max N] [--all]`**, also the ⚙ job `retarget-clips`.
 Every clip shipped with figure A, for figure B: a dry run lists each with `+` (to make) or why it is
 skipped — already retargeted for B (matched by the entries' `from`, the source id), B has a move by that
