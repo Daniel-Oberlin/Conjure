@@ -69,13 +69,20 @@ def test_profile_edits_validate(tmp_path):
     assert list(s.services["world"]["profiles"]) == ["b"]
 
 
-def test_build_argv_runs_modules_with_this_python_and_shells_with_zsh():
+def test_build_argv_runs_modules_with_this_python_and_shells_with_zsh_else_bash(monkeypatch):
     import sys
     argv, shown = build_argv({"module": "conjure.cli"}, {"args": ["--user", "guest"]}, ["--open-shell"])
     assert argv == [sys.executable, "-m", "conjure.cli", "--user", "guest", "--open-shell"]
     assert shown == "python -m conjure.cli --user guest --open-shell"
     argv, _ = build_argv({"shell": "scripts/serve.sh"}, {"args": ["a b"]})
-    assert argv == ["/bin/zsh", "-c", "scripts/serve.sh 'a b'"]
+    from conjure.ops import procs
+    monkeypatch.setattr(procs.shutil, "which", lambda c: f"/usr/bin/{c}" if c in ("zsh", "bash") else None)
+    argv, _ = build_argv({"shell": "scripts/serve.sh"}, {"args": ["a b"]})
+    assert argv == ["/usr/bin/zsh", "-c", "scripts/serve.sh 'a b'"]
+    monkeypatch.setattr(procs.shutil, "which", lambda c: "/usr/bin/bash" if c == "bash" else None)  # Fedora
+    assert build_argv({"shell": "true"}, {})[0] == ["/usr/bin/bash", "-c", "true"]
+    monkeypatch.setattr(procs.shutil, "which", lambda c: None)
+    assert build_argv({"shell": "true"}, {})[0] == ["/bin/sh", "-c", "true"]
 
 
 async def test_supervisor_runs_on_a_pty_echoes_input_and_stops_the_group():

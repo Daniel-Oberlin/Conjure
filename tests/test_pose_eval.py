@@ -303,7 +303,8 @@ def test_an_explicit_override_beats_config():
 
 # ---------------------------------------------------------------- the local judge reads the letter
 
-@pytest.mark.skipif(importlib.util.find_spec("transformers") is None, reason="needs the vision extra (torch, transformers)")
+@pytest.mark.skipif(importlib.util.find_spec("transformers") is None or importlib.util.find_spec("torchvision") is None,
+                    reason="needs the vision extra (torch, transformers, torchvision)")
 def test_the_local_judge_needs_no_key():
     """Every other backend can be configured and still yield None for a missing key. The local one
     has nothing to be missing, so `judge_provider=local` always produces a judge."""

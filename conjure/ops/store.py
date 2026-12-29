@@ -6,7 +6,7 @@ config root, not the checkout (docs/specs/ops.md §2).
 
 A **service** is something ops can run: the world server, the agent server, a CLI, a shell. It is either
 a Python module (`module`, run as `python -m <module> <args>`, and whose argparse flags the profile
-editor reads) or a shell command (`shell`, run by zsh). `single` services run at most one at a time —
+editor reads) or a shell command (`shell`, run by zsh, else bash, else sh: procs.shell_bin). `single` services run at most one at a time —
 the world server owns its port — so starting another profile of one swaps it.
 
 A **profile** is a named way to run a service: `args` (a token list, appended to the command), `env`
@@ -58,7 +58,7 @@ DEFAULT_SERVICES: dict[str, dict] = {
                "profiles": {"default": {"args": [], "note": "one-shot preflight"}}},
     "log": {"label": "conjure.log", "shell": "tail -n 200 -F temp/conjure.log", "single": False,
             "profiles": {"default": {"args": []}}},
-    "shell": {"label": "Shell", "shell": "exec zsh -i", "single": False,
+    "shell": {"label": "Shell", "shell": 'exec "${SHELL:-sh}" -i', "single": False,
               "profiles": {"default": {"args": []}}},
 }
 
@@ -128,7 +128,7 @@ def import_mprocs(path: Path, services: dict[str, dict]) -> list[str]:
             svc, args = _MPROCS_MODULES[m.group(1)], shlex.split(m.group(2))
         elif cmd.split(" ")[0] in _MPROCS_SCRIPTS:
             svc, args = _MPROCS_SCRIPTS[cmd.split(" ")[0]], shlex.split(cmd)[1:]
-        elif re.match(r"^(exec\s+)?zsh(\s+-i)?$", cmd):
+        elif re.match(r"^(exec\s+)?(zsh|bash|\S*\$\{?SHELL\S*)(\s+-i)?$", cmd):
             svc = "shell"
         prof = name
         for pre in _MPROCS_PREFIXES:

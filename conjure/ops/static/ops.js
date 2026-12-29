@@ -575,7 +575,7 @@ function editService(sn) {
       <div class="grid2"><div class="field"><label>Name</label><input name="name" value="${esc(sn || "")}" ${sn ? "readonly" : ""} required pattern="[a-z0-9][a-z0-9._\\-]*" spellcheck="false"></div>
       <div class="field"><label>Label</label><input name="label" value="${esc(svc.label)}"></div></div>
       <div class="grid2"><div class="field"><label>Python module</label><input name="module" class="mono" value="${esc(svc.module || "")}" placeholder="conjure.something" spellcheck="false"><div class="hint">run as python -m &lt;module&gt;</div></div>
-      <div class="field"><label>…or shell command</label><input name="shell" class="mono" value="${esc(svc.shell || "")}" placeholder="scripts/thing.sh" spellcheck="false"><div class="hint">run by zsh in the checkout, venv on PATH</div></div></div>
+      <div class="field"><label>…or shell command</label><input name="shell" class="mono" value="${esc(svc.shell || "")}" placeholder="scripts/thing.sh" spellcheck="false"><div class="hint">run by zsh (else bash) in the checkout, venv on PATH</div></div></div>
       <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="single" ${svc.single ? "checked" : ""}> one at a time (starting another profile swaps it — e.g. it owns a port)</label>
     </div>${foot(sn ? "Delete service" : "", `Delete the service "${sn}" and all its profiles?`)}`,
     async (f) => {

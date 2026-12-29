@@ -23,7 +23,8 @@ A **service** is something ops can run. It is either
 
 - a **Python module** — `module`, run as `python -m <module> <args>` with the interpreter ops runs on
   (so the venv), whose argparse flags become the profile form (§3); or
-- a **shell command** — `shell`, run by `/bin/zsh -c` in the checkout with the venv first on `PATH`.
+- a **shell command** — `shell`, run by `zsh -c` (else `bash`, else `/bin/sh`: Fedora has no zsh) in the
+  checkout with the venv first on `PATH`.
 
 `single` services run at most one at a time: the world server owns its port, so starting another profile
 of it **swaps** (stop, then start). Others (CLI, shell, the log tail) run as many as you open.
@@ -34,7 +35,7 @@ profile), and a free-text `note`.
 
 Built-in services, seeded on first run: `world` (`conjure`), `agent` (`conjure.agent_server`), `voice`
 (`conjure.voice`), `cli` (`conjure.cli`), `serve` (`scripts/serve.sh`), `tunnel` (`scripts/tunnel.sh`),
-`doctor` (`conjure.doctor`), `log` (`tail -F temp/conjure.log`), `shell` (`zsh -i`). All of them,
+`doctor` (`conjure.doctor`), `log` (`tail -F temp/conjure.log`), `shell` (your login shell, `$SHELL -i`). All of them,
 built-ins included, can be edited or deleted, and new ones added. Voice's `default` profile is `--serve --no-mic`: audio
 comes from whichever browser is viewing (the World tab's hold-T, §8) or a headset, not the server's own
 mic, so it works with the page open on any machine (off this one it needs `scripts/serve.sh`'s https). Where
@@ -80,7 +81,7 @@ mprocs did), then SIGTERM after 5 s, then SIGKILL after 3 s more. An exited proc
 its exit code and output until you close it. **Restart** reruns the same command in the same tab.
 
 **Open a terminal** starts `conjure.cli --user <name>` (its `default` profile plus the user), optionally
-with `--open-shell`, or a `zsh`. The user list comes from the data directory's `users/`.
+with `--open-shell`, or a shell. The user list comes from the data directory's `users/`.
 
 ## 5. Status
 

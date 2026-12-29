@@ -17,6 +17,7 @@ import fcntl
 import os
 import pty
 import shlex
+import shutil
 import signal
 import struct
 import sys
@@ -82,6 +83,13 @@ def child_env(extra: dict[str, str]) -> dict[str, str]:
     return env
 
 
+def shell_bin() -> str:
+    """The shell that runs a `shell` service's command: zsh where there is one (every Mac), else bash
+    (Fedora and most Linux ship no zsh), else /bin/sh. Not $SHELL: a command must mean the same thing
+    whoever started ops, and fish would not read `source x && y`."""
+    return shutil.which("zsh") or shutil.which("bash") or "/bin/sh"
+
+
 def build_argv(service: dict, profile: dict, extra_args: list[str] | None = None) -> tuple[list[str], str]:
     """(argv, display) for a service run with a profile."""
     args = list(profile.get("args") or []) + list(extra_args or [])
@@ -91,7 +99,7 @@ def build_argv(service: dict, profile: dict, extra_args: list[str] | None = None
     cmd = service.get("shell") or "true"
     if args:
         cmd = f"{cmd} {shlex.join(args)}"
-    return ["/bin/zsh", "-c", cmd], cmd
+    return [shell_bin(), "-c", cmd], cmd
 
 
 class Supervisor:

@@ -35,7 +35,8 @@ def test_build_captioner_honors_provider_and_needs_a_key():
 
 # ---------------------------------------------------------------- the local captioner
 
-@pytest.mark.skipif(importlib.util.find_spec("transformers") is None, reason="needs the vision extra (torch, transformers)")
+@pytest.mark.skipif(importlib.util.find_spec("transformers") is None or importlib.util.find_spec("torchvision") is None,
+                    reason="needs the vision extra (torch, transformers, torchvision)")
 def test_the_local_captioner_needs_no_key_and_ignores_a_hosted_default_model():
     """`caption_model` ships holding a Gemini id. Switching only `caption_provider` must not ask a
     local runtime to load "gemini-2.5-flash" — the stale default is stepped over, not obeyed."""
@@ -43,7 +44,8 @@ def test_the_local_captioner_needs_no_key_and_ignores_a_hosted_default_model():
     assert isinstance(c, LocalCaptioner) and c.name == LOCAL_CAPTION_MODEL
 
 
-@pytest.mark.skipif(importlib.util.find_spec("transformers") is None, reason="needs the vision extra (torch, transformers)")
+@pytest.mark.skipif(importlib.util.find_spec("transformers") is None or importlib.util.find_spec("torchvision") is None,
+                    reason="needs the vision extra (torch, transformers, torchvision)")
 def test_an_explicit_local_model_is_honored():
     s = _S("local")
     s.caption_model = "some-org/some-vlm"
