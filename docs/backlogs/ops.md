@@ -4,6 +4,26 @@ What is not built yet in the ops dashboard. The current state is [`docs/specs/op
 
 ---
 
+## Waiting for Daniel to test (built unattended, 2026-12-28)
+
+Verified in the sandbox (a copy of the data, headless Chrome) and by the suites, not yet by a person on the
+live setup. Hard-reload ops first (Cmd-Shift-R). Strike an item when it has been tried.
+
+1. **API keys** (overview card → manage…): the card shows set / last four; **test** one saved key; if you
+   replace one, the "restart them" button. Check `.env` becomes owner-only after a save (`ls -l .env`).
+2. **Stale retargets** (Assets → ⚙ → Stale retargets): find, then remove the 19; a snapshot appears.
+3. **Retarget from the picker**: a figure → clip picker → "can be retargeted" → **retarget it for this figure**.
+4. **Make live** (World tab → make live…): switch to another world and back; the headset should follow.
+5. **Place** (an asset panel → ⤓ place): "in front of daniel" with the World tab or the headset connected;
+   a skybox's ☁ sky. Placing another agent's asset says "shared with …".
+6. **Restore** (⚙ → Snapshots → restore…): read the plan; restore; then restore its `before-restore` to undo.
+7. **Talk from the World tab**: click into the world, allow the microphone (the prompt names the world's
+   address, not ops'), hold **T** and speak; the agent should answer through the page.
+8. **Share** (an asset's ✎ → owners): share with another agent, then ✕ to unshare; the creator can't be removed.
+9. **Bulk** (Cmd-click and Shift-click cards): tag a few, untag them; open the delete plan (and cancel).
+
+---
+
 ## The asset manager, after phase 1
 
 Phase 1 (read-only browsing, "used in", previews with the stick-figure clip viewer) shipped 2026-12-28 as the
@@ -19,10 +39,9 @@ Assets tab, spec §7. Decided with Daniel on 2026-12-27:
 
 Left from them:
 
-- Grant/transfer ownership and edit links (were phase 4, still open).
+- Edit links (a figure's shipped clips, voices) by hand. Sharing (owners) is built.
 - A splat avatar folder from the browser (today `python -m conjure.splat_avatar`; it is several files and
   a `real_person` choice).
-- Bulk curation (tag or delete a selection). Each would take one snapshot for the batch.
 
 ### Phase 4 — later
 
@@ -42,8 +61,6 @@ built. Left:
   work), with a dry run listing what would be made and refused.
 - Order "can be retargeted" by how alike the two bodies are, if that can be measured: today it is use, kind,
   voice, slot order, so 323 clips for bikini2 read as a long list of `1_idle` by performer.
-- Remove one retargeted clip that is NOT stale: the ordinary 🗑 delete does it today, without saying that
-  the next play recomputes it.
 
 ## The world tab, after the first version
 

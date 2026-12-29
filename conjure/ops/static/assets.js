@@ -19,7 +19,8 @@ const PAGE = 200;
 
 const KINDS = ["image", "photo", "skybox", "grounded_skybox", "model", "animation", "audio", "set"];
 const st = { full: false, source: "", kind: "", owner: "", q: "", sort: "recent", favorite: false, retired: false, view: "auto",
-             rows: [], total: 0, facets: null, sel: null, wide: false, error: "" };
+             rows: [], total: 0, facets: null, sel: null, wide: false, error: "", multi: new Set(), anchor: null };
+const isSel = (id) => st.sel === id || st.multi.has(id);
 let root = null, viewer = null, reqSeq = 0, detailSeq = 0;
 
 async function get(path, init) {
@@ -103,7 +104,9 @@ function build() {
     const v = e.target.closest("[data-view]"); if (v) { st.view = v.dataset.view; syncHash(); renderResults(); return; }
     const k = e.target.closest("[data-kind]"); if (k) { st.kind = k.dataset.kind; reload(); return; }
     const more = e.target.closest("[data-more]"); if (more) { load(true); return; }
-    const a = e.target.closest("[data-asset]"); if (a) { e.preventDefault(); select(a.dataset.asset); return; }
+    const a = e.target.closest("[data-asset]");
+    if (a && st.source !== "pp" && (e.metaKey || e.ctrlKey || e.shiftKey) && a.closest("#as-results")) { e.preventDefault(); pickMore(a.dataset.asset, e.shiftKey); return; }
+    if (a) { e.preventDefault(); if (st.multi.size) { st.multi.clear(); } select(a.dataset.asset); return; }
     if (e.target.closest("[data-wide]")) setWide(!st.wide);
   });
   root.addEventListener("dblclick", (e) => {
@@ -261,7 +264,7 @@ function renderResults() {
   const more = st.rows.length < st.total ? `<button class="as-more" data-more>show ${Math.min(PAGE, st.total - st.rows.length)} more</button>` : "";
   if (st.source === "pp") {
     el.innerHTML = `<div class="as-grid">${st.rows.map((r) => `
-      <a class="as-card ${st.sel === r.id ? "sel" : ""}" href="#assets/${esc(encodeURIComponent(r.id))}?source=pp" data-asset="${esc(r.id)}">
+      <a class="as-card ${isSel(r.id) ? "sel" : ""}" href="#assets/${esc(encodeURIComponent(r.id))}?source=pp" data-asset="${esc(r.id)}">
         <div class="as-thumb k-model"><span class="glyph">◇</span><span class="gk">poly pizza</span>${tq.failed(r.id) ? "" : `<img class="r" data-render="${esc(r.id)}"${r.thumb ? ` src="${r.thumb}"` : ""} alt="">`}</div>
         <div class="as-name" title="${esc(r.label)}">${esc(r.label)}</div>
         <div class="as-sub">${esc([r.pack, r.creator].filter(Boolean).join(" · ") || "loose file")}</div>
@@ -271,7 +274,7 @@ function renderResults() {
   }
   if (mode === "grid") {
     el.innerHTML = `<div class="as-grid">${st.rows.map((r) => `
-      <a class="as-card ${st.sel === r.id ? "sel" : ""}" href="#assets/${esc(r.id)}" data-asset="${esc(r.id)}">
+      <a class="as-card ${isSel(r.id) ? "sel" : ""}" href="#assets/${esc(r.id)}" data-asset="${esc(r.id)}">
         <div class="as-thumb k-${esc(r.kind)}">${THUMB.has(r.kind) ? `<img loading="lazy" src="${W(`admin/assets/${encodeURIComponent(r.id)}/thumb?w=320`)}" alt="">` : `<span class="glyph">${GLYPH[r.kind] || "?"}</span><span class="gk">${esc(r.kind)}</span>${RENDERED.has(r.kind) && !tq.failed(r.id) ? `<img class="r" loading="lazy" data-render="${esc(r.id)}"${r.thumb ? ` src="${W(`admin/assets/${encodeURIComponent(r.id)}/thumb?rev=${THUMB_REV}`)}"` : ""} alt="">` : ""}`}</div>
         <div class="as-name" title="${esc(r.label)}">${esc(r.label || r.id)}</div>
         <div class="as-sub">${esc(facts(r))}</div>
@@ -279,7 +282,7 @@ function renderResults() {
       </a>`).join("")}</div>${more}`;
   } else {
     el.innerHTML = `<table class="as-table"><tr><th>name</th><th>kind</th><th>details</th><th>owner</th><th>links</th><th>used</th></tr>${st.rows.map((r) => `
-      <tr class="${st.sel === r.id ? "sel" : ""}" data-asset="${esc(r.id)}"><td><span class="as-name">${esc(r.label || r.id)}</span> ${badges(r)}</td>
+      <tr class="${isSel(r.id) ? "sel" : ""}" data-asset="${esc(r.id)}"><td><span class="as-name">${esc(r.label || r.id)}</span> ${badges(r)}</td>
       <td class="sub">${esc(r.kind)}</td><td class="mono sub">${esc(facts(r))}</td><td class="mono sub">${esc(short(r.scope))}</td>
       <td class="mono sub">${r.links || ""}</td><td class="sub">${r.use_count ? r.use_count + "× · " + fmtAgo(r.last_used) : "—"}</td></tr>`).join("")}</table>${more}`;
   }
@@ -366,6 +369,11 @@ function editForm(d) {
       <input name="default_for" placeholder="pin an alias: “dog” → this" class="grow"></div>
     <div class="as-frow"><span class="sub">never for</span> ${chips(d.rejects || [], "reject") || '<span class="sub">none</span>'}
       <input name="reject_for" placeholder="reject it for a request" class="grow"></div>
+    <div class="as-frow" title="who can find and use it: the creating scope always can; a share is exact (one agent scope)"><span class="sub">owners</span>
+      <span class="tag">${esc(a.scope)} <span class="sub">created it</span></span>
+      ${d.owners.filter((o) => o !== a.scope).map((o) => `<span class="tag">${esc(o)} <a href="#" data-un="share" data-v="${esc(o)}" title="stop sharing">✕</a></span>`).join(" ")}
+      <input name="share" list="as-scopes" placeholder="share with an agent: user/agents/name" class="grow">
+      <datalist id="as-scopes">${(ownerCache || Object.keys(st.facets?.scopes || {})).filter((o) => o.includes("/agents/") && !d.owners.includes(o)).map((o) => `<option value="${esc(o)}">`).join("")}</datalist></div>
     <div class="as-frow"><button class="primary small" type="submit">save</button><button class="small ghost" type="button" data-x>cancel</button><span class="sub" data-msg></span></div>
   </form>`;
   const form = $("form", box), msg = $("[data-msg]", box);
@@ -377,7 +385,7 @@ function editForm(d) {
     catch (err) { msg.innerHTML = `<span class="err">${esc(err.message)}</span>`; }
   };
   box.querySelectorAll("[data-un]").forEach((x) => x.onclick = (e) => {
-    e.preventDefault(); send({ [x.dataset.un === "alias" ? "unalias" : "unreject"]: x.dataset.v }, () => { box.dataset.open = ""; editAgain = a.id; });
+    e.preventDefault(); send({ [{ alias: "unalias", reject: "unreject", share: "unshare" }[x.dataset.un]]: x.dataset.v }, () => { box.dataset.open = ""; editAgain = a.id; });
   });
   form.onsubmit = (e) => {
     e.preventDefault();
@@ -389,11 +397,91 @@ function editForm(d) {
     if (!d.real_person && f.public.checked !== !!a.public) body.public = f.public.checked;
     if (f.default_for.value.trim()) body.default_for = f.default_for.value.trim();
     if (f.reject_for.value.trim()) body.reject_for = f.reject_for.value.trim();
+    if (f.share.value.trim()) body.share = f.share.value.trim();
     if (!Object.keys(body).length) { msg.textContent = "nothing changed"; return; }
     send(body, () => refreshRow(a.id, { label: body.label ?? a.label, kind: body.kind ?? a.kind, favorite: body.favorite ?? a.favorite, public: body.public ?? a.public }));
   };
 }
 let editAgain = null;                                      // reopen the form after removing an alias from it
+
+// ------------------------------------------------------------------------------------ bulk (§7.5)
+// Cmd/Ctrl-click toggles a card into the selection, Shift-click takes the range from the last one picked.
+function pickMore(id, range) {
+  if (!st.multi.size && st.sel) st.multi.add(st.sel);
+  if (range && st.anchor) {
+    const ids = st.rows.map((r) => r.id), a = ids.indexOf(st.anchor), b = ids.indexOf(id);
+    if (a >= 0 && b >= 0) for (let i = Math.min(a, b); i <= Math.max(a, b); i++) st.multi.add(ids[i]);
+  } else if (st.multi.has(id)) st.multi.delete(id);
+  else st.multi.add(id);
+  st.anchor = id;
+  if (st.multi.size === 1) { const only = [...st.multi][0]; st.multi.clear(); select(only); return; }
+  if (!st.multi.size) { renderResults(); return; }
+  st.sel = null; disposeViewer(); renderResults(); bulkPanel();
+}
+function bulkPanel() {
+  ++detailSeq;                                             // a single detail still loading must not land over this
+  const ids = [...st.multi], rows = st.rows.filter((r) => st.multi.has(r.id));
+  const kinds = {}; rows.forEach((r) => (kinds[r.kind] = (kinds[r.kind] || 0) + 1));
+  const el = $("#as-detail");
+  el.innerHTML = `<div class="as-dhead"><div class="as-dtitle">${ids.length} selected</div>
+      <button class="small ghost" data-bx title="clear the selection (Esc)">✕</button></div>
+    <div class="as-dsub">${Object.entries(kinds).map(([k, n]) => `<span class="tag">${n} ${esc(k)}</span>`).join("")}</div>
+    <div class="sub">Cmd/Ctrl-click adds or removes one, Shift-click a range. One catalog snapshot is taken for each change.</div>
+    <form class="as-form" autocomplete="off" data-bf>
+      <label>add tags <input name="add" placeholder="comma-separated"></label>
+      <label>remove tags <input name="rm" placeholder="comma-separated"></label>
+      <div class="as-frow">
+        <label>rating <select name="rating"><option value="">unchanged</option><option value="0">clear</option>${[1, 2, 3, 4, 5].map((n) => `<option value="${n}">${"★".repeat(n)}</option>`).join("")}</select></label>
+        <label>favorite <select name="fav"><option value="">unchanged</option><option value="1">yes</option><option value="0">no</option></select></label>
+        <label>visibility <select name="pub"><option value="">unchanged</option><option value="1">public</option><option value="0">private</option></select></label></div>
+      <div class="as-frow"><button class="small primary">apply to ${ids.length}</button><span class="sub" data-bmsg></span></div></form>
+    <div class="as-lhead">Delete</div>
+    <div class="as-frow"><button class="small danger" data-bdel>delete ${ids.length}…</button></div><div data-bplan></div>
+    <div class="as-lhead">Selected</div>
+    <div class="as-gclist mono sub">${rows.map((r) => `<div>${esc(r.label || r.id)} <span class="sub">${esc(r.kind)}</span></div>`).join("")}</div>`;
+  $("[data-bx]", el).onclick = () => { st.multi.clear(); renderResults(); el.innerHTML = ""; };
+  const f = $("[data-bf]", el), msg = $("[data-bmsg]", el);
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const body = { ids, action: "update" }, F = f.elements;
+    if (F.add.value.trim()) body.tags_add = F.add.value;
+    if (F.rm.value.trim()) body.tags_remove = F.rm.value;
+    if (F.rating.value !== "") body.rating = +F.rating.value;
+    if (F.fav.value !== "") body.favorite = F.fav.value === "1";
+    if (F.pub.value !== "") body.public = F.pub.value === "1";
+    if (Object.keys(body).length === 2) { msg.textContent = "nothing to change"; return; }
+    msg.textContent = "applying…";
+    try {
+      const r = await post(W("admin/assets/bulk"), body);
+      msg.innerHTML = `<span class="ok">Changed ${r.changed}.</span>${r.skipped.length ? ` Skipped ${r.skipped.length}: ${esc([...new Set(r.skipped.map((x) => x.why))].join("; "))}.` : ""}`;
+      load(false);
+    } catch (err) { msg.innerHTML = `<span class="err">${esc(err.message)}</span>`; }
+  };
+  const planBox = $("[data-bplan]", el);
+  $("[data-bdel]", el).onclick = async () => {
+    planBox.innerHTML = `<div class="sub">reading every world for uses…</div>`;
+    try {
+      const { plan: p } = await post(W("admin/assets/bulk"), { ids, action: "delete" });
+      const placed = Object.keys(p.placed || {});
+      planBox.innerHTML = `<div class="as-confirm"><b>Delete ${p.delete} from the catalog?</b><ul>
+        <li>${Object.entries(p.kinds).map(([k, n]) => `${n} ${esc(k)}`).join(", ") || "nothing"}.</li>
+        ${placed.length ? `<li class="err">${placed.length} are placed in worlds on disk (${p.docs} documents read): they keep drawing them, without title, licence or attributes.</li>` : `<li>None is placed in a world on disk.</li>`}
+        ${p.skipped.length ? `<li>${p.skipped.length} skipped: ${esc([...new Set(p.skipped.map((x) => x.why))].join("; "))}.</li>` : ""}
+        <li class="sub">One snapshot of the whole catalog is taken first. Files stay in the store until gc.</li></ul>
+        <button class="small danger" data-yes ${p.delete ? "" : "disabled"}>delete them</button> <button class="small ghost" data-no>cancel</button></div>`;
+      $("[data-no]", planBox).onclick = () => (planBox.innerHTML = "");
+      $("[data-yes]", planBox).onclick = async (e) => {
+        e.target.disabled = true;
+        try {
+          const r = await post(W("admin/assets/bulk"), { ids, action: "delete", confirm: true });
+          st.rows = st.rows.filter((x) => !st.multi.has(x.id) || r.skipped.some((s) => s.id === x.id)); st.total -= r.deleted;
+          st.multi.clear(); renderResults();
+          el.innerHTML = `<div class="as-empty">Deleted ${r.deleted}.<div class="sub mono">snapshot: ${esc(r.snapshot.split("/").pop())}</div></div>`;
+        } catch (err) { planBox.innerHTML = `<div class="err">${esc(err.message)}</div>`; }
+      };
+    } catch (err) { planBox.innerHTML = `<div class="err">${esc(err.message)}</div>`; }
+  };
+}
 
 // Place in the live world (§7.7): in front of someone with a live view, or at the world's default spot.
 async function placeFlow(d) {
@@ -446,6 +534,7 @@ async function deleteFlow(d) {
       ${plan.aliases.length ? `<li>Aliases unpinned: ${esc(plan.aliases.join(", "))}.</li>` : ""}
       ${plan.owners.length > 1 ? `<li>Owned by ${plan.owners.length}: ${esc(plan.owners.join(", "))}.</li>` : ""}
       ${plan.replaced ? `<li>It replaced ${plan.replaced} retired row${plan.replaced === 1 ? "" : "s"}, which stay, pointing at nothing.</li>` : ""}
+      ${d.attributes?.retargeted_from ? `<li>A retarget${d.stale_retarget ? " (stale)" : ""}: its source stays, and a figure on this rig that plays the source again makes a fresh one${d.stale_retarget ? "" : " (a conversion of some seconds, and a new row)"}.</li>` : ""}
       <li class="sub">A snapshot of the whole catalog is taken first. The file stays in the store until gc collects it.</li>
     </ul>
     <button class="small danger" data-yes>delete it</button> <button class="small ghost" data-no>cancel</button></div>`;
@@ -1019,6 +1108,7 @@ function step(e) {
 addEventListener("keydown", (e) => {
   if (!root?.closest(".pane.active") || e.altKey || e.ctrlKey || e.metaKey) return;
   if (e.key === "Escape" && st.full) { e.preventDefault(); setFull(false); return; }   // from anywhere
+  if (e.key === "Escape" && st.multi.size && root?.closest(".pane.active")) { e.preventDefault(); st.multi.clear(); renderResults(); if (st.sel) select(st.sel, { push: false }); else $("#as-detail").innerHTML = ""; return; }
   if (/INPUT|SELECT|TEXTAREA/.test(e.target.tagName) || e.target.isContentEditable) return;
   if (e.key === "Escape" && st.wide) { e.preventDefault(); setWide(false); return; }
   if (e.key.startsWith("Arrow") && step(e)) e.preventDefault();

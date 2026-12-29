@@ -832,6 +832,24 @@ def _world_refs() -> tuple[set, int, Optional[str]]:
     return refs, scanned, None
 
 
+def assets_placed(asset_ids: "set[str]") -> dict:
+    """How many documents on disk reference each of `asset_ids` → `{counts: {id: n}, docs}`: the bulk form of
+    `asset_uses`, one walk for a whole selection (a walk per id reads every world each time)."""
+    h = _h()
+    users = Path(getattr(h.sessions, "root", None) or h.USERS_DIR)
+    counts: dict[str, int] = {}
+    scanned = 0
+    for doc_path in sorted(users.rglob("*.json")) if users.is_dir() else []:
+        try:
+            doc = json.loads(doc_path.read_text())
+        except (OSError, ValueError):
+            continue
+        scanned += 1
+        for i in h._referenced_asset_ids(doc) & asset_ids:
+            counts[i] = counts.get(i, 0) + 1
+    return {"counts": counts, "docs": scanned}
+
+
 def asset_uses(asset_id: str) -> dict:
     """Where `asset_id` is placed → `{uses: [...], docs, error}` — the ops Assets tab's "used in".
 

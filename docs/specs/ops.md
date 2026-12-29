@@ -318,22 +318,36 @@ field again:
 
 | POST | What it does |
 |---|---|
-| `admin/assets/<id>/update` | sets label, tags, `query` ("matches"), notes, kind, rating (0 clears it), favorite, public; pins an alias (`default_for`) or a rejection (`reject_for`); `unalias` / `unreject` lift one |
+| `admin/assets/<id>/update` | sets label, tags, `query` ("matches"), notes, kind, rating (0 clears it), favorite, public; pins an alias (`default_for`) or a rejection (`reject_for`); `unalias` / `unreject` lift one; `share` / `unshare` grant or revoke an owner (below) |
 | `admin/assets/<id>/delete` | without `confirm`, the plan: links, aliases, owners, retired rows it replaced, and where it is placed. With it, a snapshot, then the delete |
 | `admin/gc` | the `gc` report: unreferenced files, and rows whose file is gone |
 | `admin/gc/sweep` | the sweep, with a snapshot first when it drops rows |
 | `admin/assets/<id>/retarget` | retarget a clip for this model's rig (§7.3); writes one clip row, no snapshot (it deletes nothing) |
 | `admin/retargets/remove` | delete every stale retarget, behind a snapshot (below) |
+| `admin/assets/bulk` | one change over a selection (below), behind one snapshot |
+| `admin/assets/<id>/place` | put it in the live world (§7.7) |
+| `admin/snapshots/restore` | put a snapshot back as the catalog (§7.8) |
 
 - **Every destructive or bulk write takes a snapshot first** (decided 2026-12-27, instead of soft-delete
   with undo). The whole catalog is copied with SQLite's backup API, never `cp` (it runs in WAL mode), to
   `<data_dir>/snapshots/library-<why>-<time>.db`. The newest 40 that the server made are kept; hand-made
-  copies beside `library.db` are never touched. To restore one, stop the world server and copy it over
-  `library.db`. A gc sweep of files alone takes none: a snapshot holds rows, not bytes.
+  copies beside `library.db` are never touched. ⚙ tools restores one (§7.8). A gc sweep of files alone takes none: a snapshot holds rows, not bytes.
 - **Delete** removes the row, its search entry, aliases, links and vector, and leaves the file for `gc`,
   since a placed entity can still draw it. The confirmation names the worlds it is placed in: those keep
   drawing it, but lose its title, licence and attributes. A retired row (a tombstone, library.md
-  "Supersession") cannot be deleted, and the button says so.
+  "Supersession") cannot be deleted, and the button says so. Deleting a retarget says that its source
+  stays and that a figure on that rig playing the source again makes a fresh one.
+- **Owners** (✎ edit): the creating scope (`assets.scope`, provenance) always sees its asset and cannot be
+  removed; any other agent scope can be shared with (`library.grant`, exact: one scope, widening nothing)
+  and unshared. A real person's avatar is shared only among its own user's agents, never with another user.
+- **Bulk** (Cmd/Ctrl-click toggles a card into a selection, Shift-click takes a range, Esc clears): the
+  panel shows the selection by kind and applies one change to all of it, adding or removing tags, rating,
+  favorite or visibility, or deletes it. `POST admin/assets/bulk {ids, action, …}` (1–500 ids) takes one
+  snapshot per change; rows that may not take it are skipped and listed, never half-changed: a real
+  person's avatar is never made public, a retired row is never deleted. A delete first answers with a plan:
+  counts by kind, and how many are placed in worlds on disk, found in one walk over every document
+  (`namespace.assets_placed`; a walk per id would read every world once per row). Measured in the sandbox:
+  4 models picked with a click, a Cmd-click and a Shift-click, tagged and untagged, delete planned.
 - **A real person's avatar can never be made public from here.** The checkbox is disabled, and the server
   refuses `public: true` for any row with `attributes.real_person`.
 - A rejection's other end is a query, not an asset, so the detail lists `rejects` apart from the links.

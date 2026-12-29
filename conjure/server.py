@@ -13,6 +13,7 @@ state loop so we can get a scene onto the Quest and drive it with patches.
 from __future__ import annotations
 
 import asyncio
+import collections
 import base64
 import contextlib
 import copy
@@ -3961,6 +3962,18 @@ class AdminUpdateRequest(BaseModel):
     reject_for: Optional[str] = None      # never offer it for this query
     unalias: Optional[str] = None
     unreject: Optional[str] = None
+    share: Optional[str] = None           # grant ownership to this agent scope (library.md §5)
+    unshare: Optional[str] = None         # revoke a granted scope (never the creating one)
+
+
+def _share_refused(rec: dict, scope: str) -> Optional[str]:
+    """Why `scope` may not be granted this asset, or None."""
+    if not _SCOPE_RE.match(scope) or "/agents/" not in scope:
+        return f"{scope!r} is not an agent scope (user/agents/name)"
+    if _is_real_person(rec) and scope.split("/", 1)[0] != (rec.get("scope") or "").split("/", 1)[0]:
+        return (f"{rec.get('label')!r} is an avatar of a real person, private to its user; it is never shared "
+                "with another user")
+    return None
 
 
 @app.post("/admin/assets/{asset_id}/update")
@@ -3974,6 +3987,11 @@ async def admin_asset_update(asset_id: str, req: AdminUpdateRequest) -> dict:
         return {"ok": False, "error": f"no kind {req.kind!r} (one of {', '.join(_ADMIN_KINDS)})"}
     if req.rating is not None and not 0 <= req.rating <= 5:
         return {"ok": False, "error": "a rating is 1 to 5, or 0 to clear it"}
+    if req.share and (why := _share_refused(rec, req.share.strip())):
+        return {"ok": False, "error": why}
+    if req.unshare and req.unshare == rec.get("scope"):
+        return {"ok": False, "error": "the creating scope always sees its asset (it is provenance, assets.scope): "
+                                      "only a granted scope can be removed"}
     if req.kind is not None and req.kind != rec.get("kind") and rec.get("superseded_by"):
         return {"ok": False, "error": "a retired row keeps its kind"}
     ok, err = library.update(asset_id, label=req.label, query=req.query, tags=req.tags, notes=req.notes,
@@ -3992,7 +4010,91 @@ async def admin_asset_update(asset_id: str, req: AdminUpdateRequest) -> dict:
         library.remove_alias(req.unalias, asset_id)
     if req.unreject:
         library.unreject(asset_id, req.unreject)
-    return {"ok": True, "id": asset_id}
+    if req.share:
+        library.grant(asset_id, req.share.strip())
+    if req.unshare:
+        library.revoke(asset_id, req.unshare)
+    return {"ok": True, "id": asset_id, "owners": library.owners(asset_id)}
+
+
+class AdminBulkRequest(BaseModel):
+    ids: list[str]
+    action: str                           # "update" | "delete"
+    tags_add: Optional[str] = None        # comma-separated, merged into each row's tags
+    tags_remove: Optional[str] = None
+    rating: Optional[int] = None          # 0 clears it
+    favorite: Optional[bool] = None
+    public: Optional[bool] = None         # a real person's avatar is skipped when making public
+    confirm: bool = False                 # delete: without it, the plan
+
+
+def _split_tags(t: Optional[str]) -> list[str]:
+    return [x.strip() for x in (t or "").split(",") if x.strip()]
+
+
+@app.post("/admin/assets/bulk")
+async def admin_bulk(req: AdminBulkRequest) -> dict:
+    """One change over a selection (ops §7.5): tag, untag, rate, favorite, publish, or delete. One catalog
+    snapshot for the batch. Rows that may not take the change are skipped and listed, never half-applied:
+    a real person's avatar is never made public; a retired row is never deleted."""
+    ids = list(dict.fromkeys(req.ids))
+    if not ids or len(ids) > 500:
+        return {"ok": False, "error": "select 1 to 500 assets"}
+    recs = {i: library.get(i) for i in ids}
+    missing = [i for i, r in recs.items() if r is None]
+    recs = {i: r for i, r in recs.items() if r is not None}
+    skipped: list[dict] = [{"id": i, "why": "no such asset"} for i in missing]
+    if req.action == "delete":
+        todo = []
+        for i, r in recs.items():
+            if r.get("superseded_by"):
+                skipped.append({"id": i, "why": "a retired row (tombstone) is never deleted"})
+            else:
+                todo.append(i)
+        placed = await asyncio.to_thread(namespace.assets_placed, set(todo))
+        plan = {"delete": len(todo), "skipped": skipped, "placed": placed["counts"], "docs": placed["docs"],
+                "kinds": dict(collections.Counter(recs[i]["kind"] for i in todo))}
+        if not req.confirm:
+            return {"ok": True, "plan": plan}
+        snap = await asyncio.to_thread(_snapshot, f"bulk-delete-{len(todo)}")
+        done = []
+        for i in todo:
+            ok, err = library.delete(i)
+            (done.append(i) if ok else skipped.append({"id": i, "why": err}))
+        return {"ok": True, "deleted": len(done), "skipped": skipped, "snapshot": snap}
+    if req.action != "update":
+        return {"ok": False, "error": "action is update or delete"}
+    if req.rating is not None and not 0 <= req.rating <= 5:
+        return {"ok": False, "error": "a rating is 1 to 5, or 0 to clear it"}
+    add, rm = _split_tags(req.tags_add), {t.lower() for t in _split_tags(req.tags_remove)}
+    if not (add or rm or req.rating is not None or req.favorite is not None or req.public is not None):
+        return {"ok": False, "error": "nothing to change"}
+    snap = await asyncio.to_thread(_snapshot, f"bulk-edit-{len(recs)}")
+    changed = 0
+    for i, r in recs.items():
+        public = req.public
+        if public and _is_real_person(r):
+            skipped.append({"id": i, "why": "a real person's avatar is never public"})
+            public = None
+        tags = None
+        if add or rm:
+            have = _split_tags(r.get("tags"))
+            keep = [t for t in have if t.lower() not in rm]
+            keep += [t for t in add if t.lower() not in {k.lower() for k in keep}]
+            tags = ", ".join(keep) if keep != have else None
+        if tags is None and public is None and req.favorite is None and req.rating is None:
+            continue
+        ok, err = library.update(i, tags=tags, favorite=req.favorite, public=public,
+                                 rating=None if req.rating is None else (req.rating or None))
+        if not ok:
+            skipped.append({"id": i, "why": err})
+            continue
+        if req.rating == 0:
+            with library._lock:
+                library._db.execute("UPDATE assets SET rating=NULL WHERE id=?", (i,))
+                library._db.commit()
+        changed += 1
+    return {"ok": True, "changed": changed, "skipped": skipped, "snapshot": snap}
 
 
 class AdminDeleteRequest(BaseModel):

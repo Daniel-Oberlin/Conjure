@@ -44,6 +44,7 @@ WORLD_WRITES = [
     (re.compile(r"^admin/retargets/remove$"), 4 << 10),
     (re.compile(r"^admin/live$"), 4 << 10),
     (re.compile(r"^admin/snapshots/restore$"), 4 << 10),
+    (re.compile(r"^admin/assets/bulk$"), 64 << 10),
     (re.compile(r"^admin/gc(/sweep)?$"), 4 << 10),
     (re.compile(r"^admin/polypizza/import$"), 4 << 10),
     (re.compile(r"^admin/assets/import$"), 512 << 20),       # one file per request; a figure GLB is ~100 MB

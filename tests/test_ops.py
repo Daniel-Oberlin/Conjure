@@ -187,7 +187,7 @@ def test_world_writes_are_forwarded_by_name_and_bounded(tmp_path):
         for ok in ("admin/assets/a.glb/update", "admin/assets/a.glb/delete", "admin/gc", "admin/gc/sweep",
                    "admin/polypizza/import", "admin/assets/import?filename=x.png&owner=bob",
                    "admin/assets/a.glb/retarget", "admin/retargets/remove", "admin/live",
-                   "admin/assets/a.glb/place", "admin/snapshots/restore"):
+                   "admin/assets/a.glb/place", "admin/snapshots/restore", "admin/assets/bulk"):
             assert c.post(f"/api/world/{ok}", json={}, headers=auth).status_code == 200, ok
         n = len(seen)
         for bad in ("admin/delete", "admin/tree", "update_asset", "admin/assets/a.glb", "admin/assets/a.glb/update/x",

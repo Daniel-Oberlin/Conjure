@@ -6691,3 +6691,42 @@ def test_admin_restore_puts_a_snapshot_back_after_saying_what_changes(srv, clien
     junk = Path(name).with_name("library-junk-20260101-000000-abcd.db")
     (srv.library.path.parent / "snapshots" / junk.name).write_bytes(b"not sqlite at all, not at all")
     assert client.post("/admin/snapshots/restore", json={"name": junk.name}).json()["ok"] is False
+
+
+def test_admin_share_grants_and_unshares_but_never_the_creator_or_a_real_person_across_users(srv, client):
+    srv.library.upsert("lamp.glb", kind="model", scope="alice/agents/builder", public=0, label="lamp")
+    r = client.post("/admin/assets/lamp.glb/update", json={"share": "alice/agents/claude"}).json()
+    assert r["ok"] and r["owners"] == ["alice/agents/builder", "alice/agents/claude"]
+    assert client.post("/admin/assets/lamp.glb/update", json={"share": "alice"}).json()["ok"] is False
+    r = client.post("/admin/assets/lamp.glb/update", json={"unshare": "alice/agents/claude"}).json()
+    assert r["owners"] == ["alice/agents/builder"]
+    assert "creating scope" in client.post("/admin/assets/lamp.glb/update",
+                                           json={"unshare": "alice/agents/builder"}).json()["error"]
+    srv.library.upsert("her2.glb", kind="model", scope="alice/agents/builder", public=0, label="her",
+                       attributes={"real_person": True})
+    assert client.post("/admin/assets/her2.glb/update", json={"share": "alice/agents/claude"}).json()["ok"]
+    bad = client.post("/admin/assets/her2.glb/update", json={"share": "bob/agents/claude"}).json()
+    assert bad["ok"] is False and "real person" in bad["error"]
+
+
+def test_admin_bulk_tags_publishes_and_deletes_a_selection_behind_one_snapshot(srv, client):
+    sc = "alice/agents/builder"
+    for i in ("b1.glb", "b2.glb", "b3.glb"):
+        srv.library.upsert(i, kind="model", scope=sc, public=0, label=i, tags="old, keep")
+    srv.library.upsert("rp.glb", kind="model", scope=sc, public=0, label="her", attributes={"real_person": True})
+    snaps = lambda: len(list((srv.library.path.parent / "snapshots").glob("library-*.db")))
+    before = snaps()
+    r = client.post("/admin/assets/bulk", json={"ids": ["b1.glb", "b2.glb", "rp.glb"], "action": "update",
+                                                "tags_add": "new", "tags_remove": "OLD", "public": True}).json()
+    assert r["ok"] and r["changed"] == 3 and snaps() == before + 1
+    assert srv.library.get("b1.glb")["tags"] == "keep, new" and srv.library.get("b1.glb")["public"] == 1
+    assert srv.library.get("rp.glb")["public"] == 0, "a real person is skipped, never published"
+    assert [x["why"] for x in r["skipped"]] == ["a real person's avatar is never public"]
+    plan = client.post("/admin/assets/bulk", json={"ids": ["b1.glb", "b2.glb", "nope"], "action": "delete"}).json()["plan"]
+    assert plan["delete"] == 2 and plan["kinds"] == {"model": 2} and plan["skipped"][0]["id"] == "nope"
+    assert srv.library.get("b1.glb") is not None, "a plan changes nothing"
+    done = client.post("/admin/assets/bulk", json={"ids": ["b1.glb", "b2.glb"], "action": "delete", "confirm": True}).json()
+    assert done["deleted"] == 2 and "bulk-delete-2" in done["snapshot"]
+    assert srv.library.get("b1.glb") is None and srv.library.get("b3.glb") is not None
+    assert client.post("/admin/assets/bulk", json={"ids": [], "action": "delete"}).json()["ok"] is False
+    assert client.post("/admin/assets/bulk", json={"ids": ["b3.glb"], "action": "update"}).json()["ok"] is False
