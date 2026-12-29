@@ -122,9 +122,16 @@ def install_argv(pm: str, packages: list[str]) -> list[str]:
     }[pm]
 
 
+#: A package whose job is a command counts as present when the command is on PATH, whatever package
+#: provided it: Fedora installs `git-core`, not `git`, and a Node from nvm is no package at all.
+PROVIDES_COMMAND = {"git": "git", "rsync": "rsync", "gcc": "gcc", "build-essential": "gcc", "nodejs": "node",
+                    "node": "node", "npm": "npm", "nodejs-npm": "npm", "espeak-ng": "espeak-ng"}
+
+
 def missing_packages(pm: str) -> list[str]:
-    """The SYSTEM_PACKAGES for `pm` not installed yet (asked of the package manager itself)."""
-    want = SYSTEM_PACKAGES[pm]
+    """The SYSTEM_PACKAGES for `pm` not installed yet: a command-providing one by its command on PATH, the
+    rest (libraries and their headers) by asking the package manager."""
+    want = [p for p in SYSTEM_PACKAGES[pm] if not (p in PROVIDES_COMMAND and shutil.which(PROVIDES_COMMAND[p]))]
     probe = {
         "apt": lambda p: ["dpkg", "-s", p],
         "dnf": lambda p: ["rpm", "-q", p],

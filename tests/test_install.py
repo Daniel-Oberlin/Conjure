@@ -248,3 +248,17 @@ def test_update_check_reports_how_far_behind(tmp_path, monkeypatch):
     monkeypatch.setattr(M, "ROOT", work)
     st = U.status()
     assert st["branch"] == "main" and st["behind"] == 1 and st["ahead"] == 0 and not st["dirty"]
+
+
+def test_a_package_counts_as_present_when_its_command_is(monkeypatch):
+    # Fedora's git comes as git-core: `rpm -q git` fails, yet git is there.
+    monkeypatch.setattr(M.shutil, "which", lambda c: f"/usr/bin/{c}" if c in ("git", "rsync") else None)
+    asked: list[str] = []
+
+    def fake_run(argv, **kw):
+        asked.append(argv[-1])
+        return subprocess.CompletedProcess(argv, 1, b"", b"")
+    monkeypatch.setattr(M.subprocess, "run", fake_run)
+    missing = M.missing_packages("dnf")
+    assert "git" not in missing and "rsync" not in missing and "gcc" in missing and "portaudio-devel" in missing
+    assert "git" not in asked, "a package whose command is present is not even asked about"
