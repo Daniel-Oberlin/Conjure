@@ -3,7 +3,8 @@
 How Conjure gets onto a machine, stays current there, and moves its data between machines. Linux is the
 main target; macOS works and is kept working while that stays cheap (§7). Decided with Daniel on
 2026-12-29: uv with a committed lock, update follows `main` only, each machine updates itself, copying
-data is possible but never required, nothing starts at boot yet, no containers yet (§8).
+data is possible but never required, nothing starts at boot yet, no containers yet (§8). The first Linux
+install is the Framework desktop (Fedora), runbook in §9; what comes after is backlogs/install.md.
 
 ---
 
@@ -157,6 +158,51 @@ doctor, Homebrew in `install.py`. Policy: Linux is where things are developed an
 effort, with OS differences kept in `conjure/machine.py` and those few call sites. Drop macOS when a
 feature needs something Linux-only (ROCm, PipeWire) and keeping the Mac path would bend the design;
 removing it today would save only those lines.
+
+## 9. Runbook: the Framework desktop, Fedora, user `doberlin` (development)
+
+The first Linux install (decided 2026-12-29): the dev environment first, on today's ports, with cloud keys;
+the working environment (`dogmaps`), other port ranges and local models come after (backlogs/install.md).
+Every command runs as `doberlin` unless it says sudo.
+
+1. **Tailscale**, with SSH so the Mac can copy data in:
+   ```bash
+   sudo dnf config-manager addrepo --from-repofile=https://pkgs.tailscale.com/stable/fedora/tailscale.repo
+   sudo dnf install -y tailscale && sudo systemctl enable --now tailscaled
+   sudo tailscale up --ssh
+   sudo tailscale set --operator=doberlin      # lets doberlin run `tailscale serve` (ops --tailnet, serve.sh)
+   ```
+2. **GitHub access** for both repos (Conjure and the private config): `sudo dnf install -y gh && gh auth login`.
+3. **The checkout and the install.** Until `feat/install` is merged, clone that branch:
+   ```bash
+   mkdir -p ~/dev && cd ~/dev && gh repo clone Daniel-Oberlin/Conjure && cd Conjure
+   git switch feat/install                      # drop once it is on main
+   scripts/bootstrap.sh --system --extras voice,embed,dev \
+       --config-repo https://github.com/Daniel-Oberlin/conjure-private
+   ```
+   `--system` installs PortAudio, espeak-ng, gcc (PyAudio builds from source on Linux), git, rsync and
+   Node through dnf. Add `vision` to the extras for on-device captions, `unity` for capture conversion.
+4. **Keys**: the ops Keys card (step 6), or push the Mac's `.env` from the Mac (the Mac's Tailscale app
+   cannot be an SSH server, so copies go Mac → Framework):
+   `scp ~/Desktop/dev/Conjure/.env doberlin@<framework>:dev/Conjure/.env`, then `chmod 600` it there.
+   Tailscale SSH asks the tailnet's policy; the default lets your own devices in after a browser check.
+   If it is off, `sudo systemctl enable --now sshd` on the Framework works the same over the tailnet.
+5. **Data, from the Mac** (its checkout must have `conjure.data`, i.e. this branch). On the Mac:
+   ```bash
+   .venv/bin/python -m conjure.data export doberlin@<framework>:conjure-export --real-person   # or --no-real-person
+   ```
+   then on the Framework, with no world server running:
+   ```bash
+   .venv/bin/python -m conjure.data import ~/conjure-export && rm -rf ~/conjure-export
+   ```
+   Delete the export folder after: with `--real-person` it holds real people's avatars. The first world
+   server start snapshots the data and runs the migrations (§4).
+6. **Run it**: `.venv/bin/python -m conjure.ops --tailnet` (ops on the tailnet's :8070), start the world,
+   agent, voice and log from the page, and `scripts/serve.sh` once for the headset's https :443. The
+   headset's bookmark changes to the Framework's tailnet name.
+7. **Claude Code's memory** for this project is keyed by the checkout's path. Copying
+   `~/.claude/projects/-Users-daniel-Desktop-dev-Conjure/memory/` from the Mac to
+   `~/.claude/projects/-home-doberlin-dev-Conjure/memory/` carries it over.
 
 ## 8. Not now
 

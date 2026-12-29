@@ -89,13 +89,15 @@ def os_name() -> str:
     return {"Darwin": "macos", "Linux": "linux"}.get(platform.system(), platform.system().lower())
 
 
-#: System packages by package manager: the voice loop's audio (PortAudio) and speech (espeak-ng, which
-#: Kokoro uses for phonemes), git, rsync (conjure.data), Node for the JS tests.
+#: System packages by package manager, by their real package names (the check asks for exactly these): the
+#: voice loop's audio (PortAudio) and speech (espeak-ng, which Kokoro uses for phonemes), a C compiler
+#: (PyAudio ships only as source on Linux, so `uv sync` builds it against PortAudio's headers), git, rsync
+#: (conjure.data), Node for the JS tests. Fedora names npm `nodejs-npm`.
 SYSTEM_PACKAGES = {
-    "apt": ["portaudio19-dev", "espeak-ng", "git", "rsync", "nodejs", "npm"],
-    "dnf": ["portaudio-devel", "espeak-ng", "git", "rsync", "nodejs", "npm"],
-    "pacman": ["portaudio", "espeak-ng", "git", "rsync", "nodejs", "npm"],
-    "zypper": ["portaudio-devel", "espeak-ng", "git", "rsync", "nodejs", "npm"],
+    "apt": ["portaudio19-dev", "espeak-ng", "build-essential", "git", "rsync", "nodejs", "npm"],
+    "dnf": ["portaudio-devel", "espeak-ng", "gcc", "git", "rsync", "nodejs", "nodejs-npm"],
+    "pacman": ["portaudio", "espeak-ng", "gcc", "git", "rsync", "nodejs", "npm"],
+    "zypper": ["portaudio-devel", "espeak-ng", "gcc", "git", "rsync", "nodejs", "npm"],
     "brew": ["portaudio", "espeak-ng", "node"],
 }
 

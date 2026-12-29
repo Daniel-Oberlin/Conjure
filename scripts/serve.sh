@@ -16,14 +16,14 @@ cd "$(dirname "$0")/.."
 PORT="${CONJURE_PORT:-8080}"
 TS="$(command -v tailscale || echo /Applications/Tailscale.app/Contents/MacOS/Tailscale)"
 if [ ! -x "$TS" ]; then
-  echo "tailscale not found. Install it ('brew install tailscale' or the app) — see docs/running.md." >&2
+  echo "tailscale not found. Install it (macOS: the app; Fedora: docs/specs/install.md §9) — see docs/running.md." >&2
   exit 1
 fi
 
 # This machine's MagicDNS name, without the trailing dot.
 HOST="$("$TS" status --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))' 2>/dev/null)"
 if [ -z "$HOST" ]; then
-  echo "!! Tailscale isn't up on this Mac (no MagicDNS name). Run 'tailscale up' and sign in." >&2
+  echo "!! Tailscale isn't up on this machine (no MagicDNS name). Run 'tailscale up' and sign in." >&2
   exit 1
 fi
 
@@ -38,7 +38,9 @@ for hp, cfg in (d.get("Web") or {}).items():
 ' 2>/dev/null)"
 
 if [ -z "$CURRENT" ]; then
-  "$TS" serve --bg --https=443 "$PORT" >/dev/null || { echo "!! tailscale serve failed" >&2; exit 1; }
+  "$TS" serve --bg --https=443 "$PORT" >/dev/null || {
+    echo "!! tailscale serve failed. On Linux only root or the operator may serve: once, run" >&2
+    echo "   sudo tailscale set --operator=\$USER   and re-run this." >&2; exit 1; }
   echo "==> Serving http://127.0.0.1:$PORT on the tailnet"
 elif [[ "$CURRENT" == *":$PORT" ]]; then
   echo "==> Already serving http://127.0.0.1:$PORT on the tailnet"

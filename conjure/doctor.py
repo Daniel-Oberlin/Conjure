@@ -41,7 +41,7 @@ def main() -> int:
             rows.append((OK, "local audio (pyaudio + portaudio)", ""))
         except Exception:
             rows.append((FAIL, "pyaudio present but portaudio missing",
-                         "brew install portaudio  (Linux: apt-get install portaudio19-dev)"))
+                         "brew install portaudio  (Fedora: dnf install portaudio-devel gcc; Debian/Ubuntu: apt-get install portaudio19-dev)"))
             hard_fail = True
     else:
         rows.append((WARN, "pyaudio not installed (host mic/speaker)", 'comes with the [voice] extra'))
