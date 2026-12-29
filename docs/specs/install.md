@@ -173,9 +173,9 @@ Every command runs as `doberlin` unless it says sudo.
    sudo tailscale set --operator=doberlin      # lets doberlin run `tailscale serve` (ops --tailnet, serve.sh)
    ```
 2. **GitHub access** for both repos (Conjure and the private config): `sudo dnf install -y gh && gh auth login`.
-3. **The checkout and the install.** Until `feat/install` is merged, clone that branch:
+3. **The checkout and the install** (the Framework's is `~/Development/conjure`; any path works). Until `feat/install` is merged, clone that branch:
    ```bash
-   mkdir -p ~/dev && cd ~/dev && gh repo clone Daniel-Oberlin/Conjure && cd Conjure
+   mkdir -p ~/Development && cd ~/Development && gh repo clone Daniel-Oberlin/Conjure conjure && cd conjure
    git switch feat/install                      # drop once it is on main
    scripts/bootstrap.sh --system --extras voice,embed,dev \
        --config-repo https://github.com/Daniel-Oberlin/conjure-private
@@ -184,7 +184,7 @@ Every command runs as `doberlin` unless it says sudo.
    Node through dnf. Add `vision` to the extras for on-device captions, `unity` for capture conversion.
 4. **Keys**: the ops Keys card (step 6), or push the Mac's `.env` from the Mac (the Mac's Tailscale app
    cannot be an SSH server, so copies go Mac → Framework):
-   `scp ~/Desktop/dev/Conjure/.env doberlin@<framework>:dev/Conjure/.env`, then `chmod 600` it there.
+   `scp ~/Desktop/dev/Conjure/.env doberlin@<framework>:Development/conjure/.env`, then `chmod 600` it there.
    Tailscale SSH asks the tailnet's policy; the default lets your own devices in after a browser check.
    If it is off, `sudo systemctl enable --now sshd` on the Framework works the same over the tailnet.
 5. **Data, from the Mac** (its checkout must have `conjure.data`, i.e. this branch). On the Mac:
@@ -202,7 +202,8 @@ Every command runs as `doberlin` unless it says sudo.
    headset's bookmark changes to the Framework's tailnet name.
 7. **Claude Code's memory** for this project is keyed by the checkout's path. Copying
    `~/.claude/projects/-Users-daniel-Desktop-dev-Conjure/memory/` from the Mac to
-   `~/.claude/projects/-home-doberlin-dev-Conjure/memory/` carries it over.
+   `~/.claude/projects/-home-doberlin-Development-conjure/memory/` carries it over (merge into it if a
+   Claude session there has already started one).
 
 ## 8. Not now
 
