@@ -200,7 +200,7 @@ def test_world_writes_are_forwarded_by_name_and_bounded(tmp_path):
         assert r.status_code == 200 and seen[-1][2] == 2 << 20, "an import carries a whole file"
         assert c.get("/api/world/admin/polypizza?q=cow", headers=auth).status_code == 200
         assert c.get("/api/world/admin/polypizza/file?cid=x", headers=auth).status_code == 200
-        for ok in ("admin/retargets", "admin/places?user=daniel", "admin/viewers", "admin/snapshots"):
+        for ok in ("admin/retargets", "admin/places?user=daniel", "admin/viewers", "admin/snapshots", "admin/search?q=x&scope=a/agents/b"):
             assert c.get(f"/api/world/{ok}", headers=auth).status_code == 200, ok
 
 

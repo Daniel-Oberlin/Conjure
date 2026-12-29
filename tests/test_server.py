@@ -6730,3 +6730,19 @@ def test_admin_bulk_tags_publishes_and_deletes_a_selection_behind_one_snapshot(s
     assert srv.library.get("b1.glb") is None and srv.library.get("b3.glb") is not None
     assert client.post("/admin/assets/bulk", json={"ids": [], "action": "delete"}).json()["ok"] is False
     assert client.post("/admin/assets/bulk", json={"ids": ["b3.glb"], "action": "update"}).json()["ok"] is False
+
+
+def test_admin_search_runs_the_directors_search_as_one_agent_with_its_tier(srv, client):
+    sc = "alice/agents/builder"
+    srv.library.upsert("oak.glb", kind="model", scope=sc, public=0, label="oak tree", query="an oak tree")
+    srv.library.upsert("pine.glb", kind="model", scope=sc, public=0, label="pine tree", query="a pine tree")
+    srv.library.upsert("bob-oak.glb", kind="model", scope="bob/agents/builder", public=0, label="oak tree")
+    client.post("/update_asset", json={"id": "pine.glb", "scope": sc, "reject_for": "tree"})
+    r = client.get("/admin/search", params={"q": "an oak tree", "scope": sc}).json()
+    assert r["ok"] and r["tier"] == "strong"
+    ids = [x["id"] for x in r["rows"]]
+    assert ids[0] == "oak.glb" and r["rows"][0]["match"] == "exact"
+    assert "bob-oak.glb" not in ids, "another user's private asset is outside this agent's wall"
+    t = client.get("/admin/search", params={"q": "tree", "scope": sc}).json()
+    assert "pine.glb" in t["rejected"] and "pine.glb" not in [x["id"] for x in t["rows"]]
+    assert client.get("/admin/search", params={"q": "x", "scope": "alice"}).json()["ok"] is False

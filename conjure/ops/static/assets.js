@@ -73,6 +73,7 @@ function build() {
   root.innerHTML = `
     <div class="as-bar">
       <input type="search" id="as-q" placeholder="search label, prompt, tags, notes, id…" spellcheck="false">
+      <select id="as-as" title="search the whole catalog, or run the director's own search as one agent would: its staged match and confidence tier"></select>
       <select id="as-owner" title="owner"></select>
       <select id="as-sort" title="order">
         <option value="recent">newest</option><option value="used">last used</option><option value="uses">most used</option>
@@ -95,6 +96,7 @@ function build() {
   let deb;
   $("#as-q").addEventListener("input", (e) => { clearTimeout(deb); deb = setTimeout(() => { st.q = e.target.value; reload(); }, 200); });
   $("#as-owner").onchange = (e) => { st.owner = e.target.value; reload(); };
+  $("#as-as").onchange = (e) => { st.asScope = e.target.value; root.classList.toggle("director", !!st.asScope); reload(); };
   $("#as-sort").onchange = (e) => { st.sort = e.target.value; reload(); };
   $("#as-fav").onchange = (e) => { st.favorite = e.target.checked; reload(); };
   $("#as-retired").onchange = (e) => { st.retired = e.target.checked; reload(); };
@@ -212,6 +214,8 @@ const syncHash = () => { if (location.hash.startsWith("#assets") && location.has
 const reload = () => { syncHash(); load(false); };
 async function load(more) {
   if (st.source === "pp") return loadPP(more);
+  if (st.asScope) return loadDirector();
+  st.director = null;
   const seq = ++reqSeq;
   const p = new URLSearchParams({ sort: st.sort, limit: PAGE, offset: more ? st.rows.length : 0, thumb_rev: THUMB_REV });
   if (st.kind) p.set("kind", st.kind);
@@ -228,6 +232,34 @@ async function load(more) {
     st.error = err.message; st.rows = []; st.total = 0;
   }
   renderFacets(); renderResults();
+}
+
+// The director's search (§7.2): what `search_library` gives one agent for a request, ranked as it ranks.
+async function loadDirector() {
+  const seq = ++reqSeq;
+  if (!st.facets) { try { st.facets = (await get(W("admin/assets?limit=1"))).facets; } catch { /* shown below */ } }
+  if (!st.q.trim()) { st.rows = []; st.total = 0; st.error = ""; st.director = { tier: "", empty: true }; renderFacets(); renderResults(); return; }
+  const p = new URLSearchParams({ q: st.q.trim(), scope: st.asScope, thumb_rev: THUMB_REV });
+  if (st.kind) p.set("kind", st.kind);
+  st.director = { searching: true }; st.rows = []; st.total = 0; renderResults();
+  try {
+    const r = await get(W("admin/search?" + p));
+    if (seq !== reqSeq) return;
+    st.rows = r.rows; st.total = r.total; st.error = ""; st.director = r;
+  } catch (err) { if (seq !== reqSeq) return; st.error = err.message; st.rows = []; st.total = 0; st.director = null; }
+  renderFacets(); renderResults();
+}
+
+const TIER_SAYS = { strong: "strong — the director reuses the top hit", weak: "weak — the director offers these, and may make something new instead", none: "none — the director makes something new or goes to the web" };
+function directorBanner() {
+  const d = st.director;
+  if (!d) return "";
+  if (d.searching) return `<div class="as-banner sub">searching as ${esc(short(st.asScope))}… (the first search loads the embedding model)</div>`;
+  if (d.empty) return `<div class="as-banner">Type a request, as someone would ask ${esc(short(st.asScope))}: “an oak tree”, “a dog”.</div>`;
+  return `<div class="as-banner"><b>confidence: ${esc(TIER_SAYS[d.tier] || d.tier)}</b>
+    <span class="sub">· staged: alias → exact → keyword → semantic; each card says which stage found it</span>
+    ${d.rejected?.length ? `<div class="sub">${d.rejected.length} rejected for “${esc(st.q.trim())}” and left out: ${d.rejected.map((i) => `<a href="#assets/${esc(i)}" data-asset="${esc(i)}">${esc(i)}</a>`).join(", ")}</div>` : ""}
+    ${d.collection?.length ? `<div class="sub">also offered from the Poly Pizza collection: ${d.collection.slice(0, 6).map((c) => esc(c.label)).join(", ")}${d.collection.length > 6 ? ` … ${d.collection.length - 6} more` : ""}</div>` : ""}</div>`;
 }
 
 function renderFacets() {
@@ -249,6 +281,10 @@ function renderFacets() {
   const html = opts.join("");
   if (sel.dataset.k !== html) { sel.dataset.k = html; sel.innerHTML = html; }
   sel.value = st.owner;
+  const as = $("#as-as"), ahtml = `<option value="">search the catalog</option>` + Object.keys(f.scopes).filter((s) => s.includes("/agents/")).sort()
+    .map((s) => `<option value="${esc(s)}">as ${esc(s)} would</option>`).join("");
+  if (as.dataset.k !== ahtml) { as.dataset.k = ahtml; as.innerHTML = ahtml; }
+  as.value = st.asScope || "";
   $("#as-retired").nextSibling.textContent = ` retired${f.retired ? ` (${f.retired})` : ""}`;
 }
 
@@ -260,7 +296,7 @@ function renderResults() {
   root.querySelectorAll("[data-view]").forEach((b) => b.classList.toggle("on", b.dataset.view === mode));
   $("#as-count").textContent = st.error ? "" : `${st.rows.length < st.total ? st.rows.length + " of " : ""}${st.total} asset${st.total === 1 ? "" : "s"}`;
   if (st.error) { el.innerHTML = `<div class="as-empty">${/down|502/.test(st.error) ? "The world server is down — start it to browse the library." : esc(st.error)}</div>`; return; }
-  if (!st.rows.length) { el.innerHTML = `<div class="as-empty">Nothing matches.</div>`; return; }
+  if (!st.rows.length) { el.innerHTML = directorBanner() + (st.director?.empty || st.director?.searching ? "" : `<div class="as-empty">Nothing matches.</div>`); return; }
   const more = st.rows.length < st.total ? `<button class="as-more" data-more>show ${Math.min(PAGE, st.total - st.rows.length)} more</button>` : "";
   if (st.source === "pp") {
     el.innerHTML = `<div class="as-grid">${st.rows.map((r) => `
@@ -273,16 +309,16 @@ function renderResults() {
     replan(); return;
   }
   if (mode === "grid") {
-    el.innerHTML = `<div class="as-grid">${st.rows.map((r) => `
+    el.innerHTML = directorBanner() + `<div class="as-grid">${st.rows.map((r) => `
       <a class="as-card ${isSel(r.id) ? "sel" : ""}" href="#assets/${esc(r.id)}" data-asset="${esc(r.id)}">
         <div class="as-thumb k-${esc(r.kind)}">${THUMB.has(r.kind) ? `<img loading="lazy" src="${W(`admin/assets/${encodeURIComponent(r.id)}/thumb?w=320`)}" alt="">` : `<span class="glyph">${GLYPH[r.kind] || "?"}</span><span class="gk">${esc(r.kind)}</span>${RENDERED.has(r.kind) && !tq.failed(r.id) ? `<img class="r" loading="lazy" data-render="${esc(r.id)}"${r.thumb ? ` src="${W(`admin/assets/${encodeURIComponent(r.id)}/thumb?rev=${THUMB_REV}`)}"` : ""} alt="">` : ""}`}</div>
         <div class="as-name" title="${esc(r.label)}">${esc(r.label || r.id)}</div>
         <div class="as-sub">${esc(facts(r))}</div>
-        <div class="as-sub">${esc(short(r.scope))} ${badges(r)}</div>
+        <div class="as-sub">${esc(short(r.scope))} ${badges(r)}${r.match ? ` <span class="tag match" title="the stage of the director's search that found it">${esc(r.match)}${r.distance != null ? " " + r.distance : ""}</span>` : ""}</div>
       </a>`).join("")}</div>${more}`;
   } else {
-    el.innerHTML = `<table class="as-table"><tr><th>name</th><th>kind</th><th>details</th><th>owner</th><th>links</th><th>used</th></tr>${st.rows.map((r) => `
-      <tr class="${isSel(r.id) ? "sel" : ""}" data-asset="${esc(r.id)}"><td><span class="as-name">${esc(r.label || r.id)}</span> ${badges(r)}</td>
+    el.innerHTML = directorBanner() + `<table class="as-table"><tr><th>name</th><th>kind</th><th>details</th><th>owner</th><th>links</th><th>used</th></tr>${st.rows.map((r) => `
+      <tr class="${isSel(r.id) ? "sel" : ""}" data-asset="${esc(r.id)}"><td><span class="as-name">${esc(r.label || r.id)}</span> ${badges(r)}${r.match ? ` <span class="tag match">${esc(r.match)}</span>` : ""}</td>
       <td class="sub">${esc(r.kind)}</td><td class="mono sub">${esc(facts(r))}</td><td class="mono sub">${esc(short(r.scope))}</td>
       <td class="mono sub">${r.links || ""}</td><td class="sub">${r.use_count ? r.use_count + "× · " + fmtAgo(r.last_used) : "—"}</td></tr>`).join("")}</table>${more}`;
   }

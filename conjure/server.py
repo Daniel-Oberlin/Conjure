@@ -48,7 +48,7 @@ from . import expressions
 from . import hands
 from . import poses
 from .figures import FRAME_REV, POSE_AXES, RIG_SIG_REV, clean_pose, resolve_pose
-from .library import AssetLibrary
+from .library import AssetLibrary, normalize as _norm_query
 from .llm import build_image_generators, select_generator, vendor_for
 from .rooms import display_name as rooms_display_name, prune_phantoms, resolve_rooms, room_id_for
 from .plane_anchor import author_anchor, solve_anchor
@@ -3584,6 +3584,34 @@ def _asset_or_404(asset_id: str) -> dict:
     if rec is None:
         raise HTTPException(status_code=404, detail=f"no asset {asset_id}")
     return rec
+
+
+@app.get("/admin/search")
+async def admin_search(q: str, scope: str, kind: Optional[str] = None, thumb_rev: int = 1) -> dict:
+    """The director's own search (`/library/search`) as one agent would run it (ops §7.2): its staged match
+    (alias → exact → keyword → semantic) with the confidence tier the director acts on, rows shaped like
+    `/admin/assets` so the grid draws them, each with the stage that found it. Also what the agent's
+    rejections hid for this query, and the Poly Pizza collection hits it would be offered."""
+    if not _SCOPE_RE.match(scope) or "/agents/" not in scope:
+        return {"ok": False, "error": f"{scope!r} is not an agent scope (user/agents/name)"}
+    if not q.strip():
+        return {"ok": False, "error": "type what the director would be asked for"}
+    out = await library_search(LibrarySearchRequest(query=q, kind=kind or None, scope=scope))
+    rows = []
+    for c in out.get("candidates") or []:
+        row = library._summary(dict(c))
+        row["match"] = c.get("match")
+        if c.get("distance") is not None:
+            row["distance"] = round(float(c["distance"]), 3)
+        if 1 <= thumb_rev <= 9999 and row.get("kind") in _RENDERED_KINDS:
+            row["thumb"] = _rendered_thumb_path(row["id"], thumb_rev).is_file()
+        rows.append(row)
+    norm = _norm_query(q)
+    with library._lock:
+        rejected = [r[0] for r in library._db.execute(
+            "SELECT from_id FROM relations WHERE to_id=? AND type='reject'", (norm,)).fetchall()]
+    return {"ok": True, "scope": scope, "tier": out.get("confidence_tier"), "rows": rows, "total": len(rows),
+            "rejected": rejected, "collection": out.get("collection") or []}
 
 
 @app.get("/admin/assets")

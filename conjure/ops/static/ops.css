@@ -372,3 +372,7 @@ a.button.small { padding: 0 6px; font-size: 12px; line-height: 20px; }
 .as-confirm .ok { color: var(--ok); }
 .as-snap { padding: 3px 0; }
 .as-snap > button { margin-left: 6px; }
+.as-banner { padding: 8px 10px; margin: 0 0 10px; border: 1px solid var(--line); border-radius: 6px; }
+.tag.match { color: var(--accent, #8ab4ff); }
+#pane-assets.director #as-owner, #pane-assets.director #as-sort, #pane-assets.director label:has(#as-fav), #pane-assets.director label:has(#as-retired) { opacity: .35; pointer-events: none; }
+

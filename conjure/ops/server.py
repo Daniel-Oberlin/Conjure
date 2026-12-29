@@ -36,7 +36,7 @@ STATIC = Path(__file__).parent / "static"
 COOKIE = "conjure_ops"
 # What the Assets tab may read from the world server (spec §7): the catalog routes and the asset bytes.
 WORLD_READS = re.compile(r"^(admin/assets(/[^/]+(/(skeleton|thumb|clips))?)?|assets/[^/]+)$")
-WORLD_READS_MORE = re.compile(r"^(admin/polypizza(/file)?|admin/retargets|admin/places|admin/viewers|admin/snapshots)$")
+WORLD_READS_MORE = re.compile(r"^(admin/polypizza(/file)?|admin/retargets|admin/places|admin/viewers|admin/snapshots|admin/search)$")
 WORLD_THUMB_PUT = re.compile(r"^admin/assets/[^/]+/thumb$")
 # The writes it forwards (spec §7.5, §7.6), each by name, with the most it will carry.
 WORLD_WRITES = [

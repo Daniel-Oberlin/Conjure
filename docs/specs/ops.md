@@ -172,6 +172,17 @@ parameters.
   other end, and an edge whose other end is gone shows as such.
 - **A real person's avatar** carries a banner: their consent covers private use only.
 
+**Search as the director.** The second select beside the search box runs the director's own search
+(`search_library`, `/library/search`) as one agent would, instead of the catalog's keyword filter:
+`GET admin/search?q=&scope=&kind=` returns its candidates, staged alias → exact → keyword → semantic, each
+card tagged with the stage that found it (and the vector distance for a semantic hit), under the
+confidence tier the director acts on (strong: it reuses the top hit; weak: it offers them; none: it makes
+something new). The banner also lists what the agent's rejections hid for that request, and the Poly Pizza
+collection models it would be offered. Only that agent's wall applies: its own assets, its agent's public
+ones, and grants. The owner, order, favorite and retired filters do not apply in this mode and are dimmed;
+the kind chips still do. Measured in the sandbox: "chair" as builder, strong, Chair (exact) then four
+semantic near-misses; the first search waits for the embedding model to load.
+
 ### 7.3 Previews
 
 | kind | preview |
